@@ -1,5 +1,28 @@
 # M-VAVE FM-1 físico ↔ Workbench: MIDI USB-C y BLE
 
+## Blackhole beta 5: FM-1 nuevos con UC25HQ80
+
+El Blackhole 9100 compilado con fm1-base antiguo solo reconocía el flash
+Puya P25Q80 (`0x856014`). Los FM-1 recientes pueden montar UC25HQ80
+(`0xB36014`). Si la memoria es desconocida, el firmware evita iniciar
+`ota_session()` y vuelve a su interfaz: el instalador no recibe bloques.
+La beta 5 incorpora el [parche upstream de fm1-base del 4 de noviembre](https://github.com/charlesvestal/fm1-base/commit/e75b072edfb74d3943359ab8e216799452e51759)
+que permite **ambos chips de 1 MiB**, mantiene la protección para el resto y
+anuncia la identidad distinta `FM-1_910500`. No se ha probado en un FM-1 real.
+
+La beta 5 no puede desbloquear a distancia el cargador del firmware antiguo:
+si cero bloques y vuelve a 9100, no repitas el mismo procedimiento USB-MIDI.
+Primero identifica el chip y guarda la flash completa de tu propio FM-1.
+La [guía de recuperación](https://thefirmwarehub.com/tools/rescue/) recomienda
+ROM download mode. En Android, [FM-1 Flasher](https://github.com/ekim-pl/android-fm1-flasher/releases/tag/v0.16.0)
+ofrece Settings → Experimental features → Devices → Instrument tools:
+**Read and back up ROM flash** (lectura, identificación JEDEC, copia verificada)
+y **Install firmware** (plan ROM separado). La ruta ROM es experimental en
+Android; solo escribe tras revisar el plan, guardar la copia, confirmar el
+modelo FM-1 y comprobar que conserva bootloader y datos de fábrica. No
+formatees el disco ROM ni instales un bootloader diferente. No desconectes
+mientras haya escritura. No utilices backups de otra unidad.
+
 ## Recuperación de instalación física (Workbench 0.2.17)
 
 Durante una actualización, el puerto USB pertenece en exclusiva al instalador.
@@ -26,7 +49,7 @@ firmware físico. La APK ya no descarta comandos de panel cuando la lectura
 LCD retiene momentáneamente el mutex nativo.
 
 Para ver **exactamente el LCD del firmware emulado en el FM-1 físico**,
-instala una vez **Blackhole Remote Mirror beta 4** (USB-only o Bluetooth+USB).
+instala una vez **Blackhole Remote Mirror beta 5** (USB-only o Bluetooth+USB; beta 4 solo en unidades compatibles).
 Desde Workbench v0.2.17, conecta el cable USB de datos: se detecta el
 FM-1, se reintenta automáticamente cada dos segundos y se duplica el LCD
 al recibir el saludo de Mirror, sin botón de activación. En el motor nativo

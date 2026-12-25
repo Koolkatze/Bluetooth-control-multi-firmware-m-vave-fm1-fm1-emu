@@ -259,7 +259,7 @@ def blackhole_extensions(root: Path) -> dict[Path, str]:
         ],
         root / "app" / "fm1.toml": [
             ('name = "CTL"', 'name = "blackhole"'),
-            ('id_prefix = "FM-1_6"', 'id_prefix = "FM-1_91"'),
+            ('id_prefix = "FM-1_6"', 'id_prefix = "FM-1_9105"'),
             ('usb_manufacturer = "CTL-1"', 'usb_manufacturer = "Blackhole Remote"'),
             ('usb_product = "CTL-1 FM-1"', 'usb_product = "Blackhole MIDI FM-1"'),
             ('tagline = "A MIDI controller for the FM-1"',
@@ -299,6 +299,15 @@ def blackhole_extensions(root: Path) -> dict[Path, str]:
                 '/* 1 iff a USB host has configured the device USB MIDI link. */\n'
                 'int plat_usb_midi_connected(void);',
             ),
+        ],
+        # Upstream fm1-base fix e75b072 (Nov 4): old firmware silently
+        # returned to app_ui_init rather than starting OTA on UC25HQ80.
+        # Read the JEDEC only once; never bypass the unknown-part guard.
+        root / "base" / "device" / "main_fm1.c": [
+            ('static void render_block(int32_t *o)', '#include "fm1_flash_ok.h"\nstatic void render_block(int32_t *o)'),
+            ('flash_ok = FL_FAR(fl_jedec_ram)() == 0x856014u;   /* the expected 1 MiB part, else RAM only */',
+             '{ uint32_t id = FL_FAR(fl_jedec_ram)();\n'
+             '          flash_ok = FM1B_FLASH_JEDEC_OK(id); } /* known 1 MiB parts only */'),
         ],
         root / "base" / "device" / "plat_fm1.c": [
             (
@@ -360,6 +369,7 @@ def blackhole_extensions(root: Path) -> dict[Path, str]:
         raise ValueError(f"Missing square Blackhole Remote renderer: {graphics}")
     changes[root / "app" / "blackhole_remote_display.inc"] = graphics.read_text(encoding="utf-8")
     changes[root / "app" / "blackhole_mirror.inc"] = Path(__file__).with_name("blackhole_mirror.inc").read_text(encoding="utf-8")
+    changes[root / "base" / "device" / "fm1_flash_ok.h"] = Path(__file__).with_name("blackhole_flash_ok.h").read_text(encoding="utf-8")
     if "bh_remote_keyboard" not in changes[root / "app" / "blackhole_remote_display.inc"]:
         raise ValueError("The responsive 27-key renderer was not provided")
     return changes
@@ -380,6 +390,7 @@ def main() -> None:
     if args.dry_run:
         print("OK: pinned CTL-1 and fm1-base accept Blackhole Remote 240x240 patch")
         print("OK: independent ADC battery read, Touch off only in Blackhole; USB/BLE MIDI and original display preserved")
+        print("OK: upstream JEDEC whitelist for Puya P25Q80 and UC25HQ80; new product FM-1_910500")
         return
     # Preflight every source and backup before writing any file.
     for source in changes:

@@ -93,6 +93,11 @@ public final class Fm1OtaProtocolTest {
         check(Fm1OtaProtocol.identity(identity("SMK-37_016")) == null,
                 "Never install FM-1 firmware into SMK-37");
 
+        check(Fm1OtaProtocol.readPackage(packageFile("FM-1_910500", true)).expectsBlackholeMirror(),
+                "Blackhole beta 5 distinct identity requires a Mirror handshake");
+        check(!Fm1OtaProtocol.readPackage(packageFile("FM-1_9100", true)).expectsBlackholeMirror(),
+                "Old Blackhole 9100 identity alone does not establish Mirror");
+
         byte[] pkg = packageFile("FM-1_6000100", true);
         Fm1OtaProtocol.Package parsedPkg = Fm1OtaProtocol.readPackage(pkg);
         check(parsedPkg.product.equals("FM-1_6000100"), "Package marker identity");

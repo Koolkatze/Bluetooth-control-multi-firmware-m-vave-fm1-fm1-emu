@@ -31,7 +31,7 @@ final class Fm1OtaProtocol {
         final boolean stock;
         boolean expectsBlackholeMirror() {
             String hash = hex(digest);
-            return hash.equals("dd683645e24f43ef2bf1797f59024b0b78f754b4265df5dc381a81075a9b715a")
+            return product.equals("FM-1_910500") || hash.equals("dd683645e24f43ef2bf1797f59024b0b78f754b4265df5dc381a81075a9b715a")
                 || hash.equals("19875afb49b7d7d0c46df3663b2ee53147e9123880c678a10a17e403699e9b63");
         }
         Package(byte[] image, byte[] digest, String product, boolean stock) {

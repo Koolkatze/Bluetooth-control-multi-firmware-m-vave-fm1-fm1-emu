@@ -1,8 +1,14 @@
 # FM-1 Mobile Companion — multifirmware, pantalla ampliada y síntesis desde el móvil
 
-**USB Blackhole Mirror (experimental):** Workbench 0.2.16 auto-connects a
+## Blackhole Remote Mirror beta 5 — FM-1 nuevos y antiguos
+
+Firmware físico experimental, LCD USB automático con Workbench. Permite los chips Puya y UC25HQ80 mediante el parche de fm1-base; identidad `FM-1_910500`. Si Blackhole antiguo no empieza la comprobación (0 bloques), consulta la [recuperación ROM y la copia de seguridad](docs/midi-mapping.md#blackhole-beta-5-fm-1-nuevos-con-uc25hq80) antes de escribir. No hay prueba en hardware físico.
+
+[Release beta 5](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/tag/blackhole-remote-v0.1.0-beta.5)
+
+**USB Blackhole Mirror (experimental):** Workbench 0.2.18 auto-connects a
 single identified USB FM-1 and sends the emulated 240×240 LCD back to a
-physical FM-1 running Blackhole Remote Mirror beta 4. Install that controller
+physical FM-1 running Blackhole Remote Mirror beta 5 (or compatible beta 4). Install that controller
 firmware once; switching emulated firmwares does not flash the hardware.
 See [setup and protocol](docs/midi-mapping.md#blackhole-remote-mirror-workbench-v0216--blackhole-beta-4).
 
@@ -10,8 +16,8 @@ See [setup and protocol](docs/midi-mapping.md#blackhole-remote-mirror-workbench-
 
 **Tres descargas diferentes** para el ecosistema FM-1; la APK se instala en Android y los archivos `.fwsc` son firmwares para FM-1.
 
-- **📱 [FM-1 Workbench para Android — APK v0.2.14](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/v0.2.14/FM-1-Workbench-v0.2.14.apk)** · Emulador, sintetizador y pantalla principal en el móvil.
-- **🎛️ Blackhole Remote HD — MIDI controller v0.1.0 beta 3 (FM-1 físico):** [⬇ Bluetooth + USB (.fwsc)](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/blackhole-remote-v0.1.0-beta.3/Blackhole-Remote-HD-v0.1.0-beta.3-Bluetooth-USB.fwsc) · [⬇ Solo USB (.fwsc)](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/blackhole-remote-v0.1.0-beta.3/Blackhole-Remote-HD-v0.1.0-beta.3-USB-Only.fwsc) · [Ver release y notas](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/tag/blackhole-remote-v0.1.0-beta.3). Controlador completo para manejar Workbench con los botones, knobs y teclado del FM-1.
+- **📱 [FM-1 Workbench para Android — APK v0.2.18](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/v0.2.18/FM-1-Workbench-v0.2.18.apk)** · Emulador, sintetizador y pantalla principal en el móvil.
+- **🎛️ Blackhole Remote Mirror v0.1.0 beta 5 (FM-1 físico):** [⬇ Bluetooth + USB (.fwsc)](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/blackhole-remote-v0.1.0-beta.5/Blackhole-Remote-Mirror-v0.1.0-beta.5-Bluetooth-USB.fwsc) · [⬇ Solo USB (.fwsc)](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/blackhole-remote-v0.1.0-beta.5/Blackhole-Remote-Mirror-v0.1.0-beta.5-USB-Only.fwsc) · [Ver release y notas](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/tag/blackhole-remote-v0.1.0-beta.5). Controlador completo para manejar Workbench con los botones, knobs y teclado del FM-1.
 - **🎵 [URBAN-1 — firmware v0.4.20 (.fwsc)](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/urban1-firmware-v0.4.20/URBAN-1-v0.4.20-FX-EDIT-MASTER-TRACKS.fwsc)** · **REC TRACK 9 permite usar cualquiera de los 78 programas mientras suena la canción, incluso el mismo instrumento que otra pista**. Conserva su sintetizador independiente de 8 voces y los controles ENV/LFO/FX propios. [Ver release](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/tag/urban1-firmware-v0.4.20).
 
 **Aviso de Blackhole Remote:** es una **prerelease experimental**, todavía sin pruebas sobre un FM-1 físico. Flashear puede dejar el dispositivo inutilizable; conserva una copia del firmware funcional y un procedimiento de recuperación. El cable USB se utiliza para instalarlo; Bluetooth es para control MIDI.

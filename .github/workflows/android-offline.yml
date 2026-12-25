@@ -66,6 +66,8 @@ jobs:
           java -cp .midi-tests com.koolkatze.fm1offline.BlackholeMirrorTest /tmp/mirror-vectors.bin
           cc -std=c99 -Wall -Wextra -Werror tests/blackhole_mirror_test.c -o /tmp/mirror-test
           /tmp/mirror-test /tmp/mirror-vectors.bin
+          cc -std=c99 -Wall -Wextra -Werror tests/blackhole_flash_ok_test.c -o /tmp/flash-test
+          /tmp/flash-test
 
       - name: Test physical FM-1 firmware install protocol and risk guardrails
         run: |
@@ -89,7 +91,7 @@ jobs:
               "https://raw.githubusercontent.com/charlesvestal/fm1-ctl/$ctl_pin/$file" \
               -o "/tmp/ctl1-workbench-validation/$file"
           done
-          for file in include/plat.h device/plat_fm1.c host/plat_host.c; do
+          for file in include/plat.h device/plat_fm1.c device/main_fm1.c host/plat_host.c; do
             mkdir -p "/tmp/ctl1-workbench-validation/base/$(dirname "$file")"
             curl --fail --location --silent --show-error --retry 3 \
               "https://raw.githubusercontent.com/charlesvestal/fm1-base/$base_pin/$file" \
@@ -121,6 +123,8 @@ jobs:
           assert 'WHITE_K[i]' in render
           assert source.count('#if WB_REMOTE_ONLY') == 2
           assert source.count('#endif') >= 1
+          assert 'flash_ok = FM1B_FLASH_JEDEC_OK(id)' in Path('/tmp/ctl1-workbench-validation/base/device/main_fm1.c').read_text()
+          assert 'id_prefix = "FM-1_9105"' in Path('/tmp/ctl1-workbench-validation/app/fm1.toml').read_text()
           print('CTL-1 Workbench Remote patch anchors verified')
           PY
 
@@ -211,6 +215,12 @@ jobs:
 
           This Android APK includes offline FM-1 firmware emulation, native
           Rust/AAudio synthesis and MIDI USB/BLE support.
+
+          In v0.2.18, Blackhole beta 5 has a distinct product identity and
+          supports both approved 1 MiB flash chips (Puya and UC25HQ80).
+          The physical updater distinguishes zero-block failures, with no
+          automatic retry when the running firmware does not start OTA.
+          This APK cannot bypass a running firmware's flash safety guard.
 
           In v0.2.17, USB LCD mirroring activates automatically after the
           Blackhole Mirror capability handshake, with a connection watchdog,

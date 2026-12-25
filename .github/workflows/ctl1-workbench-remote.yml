@@ -9,6 +9,8 @@ on:
       - "tools/patch_ctl1_workbench.py"
       - "tools/blackhole_remote_display.inc"
       - "tools/blackhole_mirror.inc"
+      - "tools/blackhole_flash_ok.h"
+      - "tests/blackhole_flash_ok_test.c"
       - "tests/blackhole_mirror_test.c"
       - "tools/generate_blackhole_bitmap.py"
       - ".github/workflows/ctl1-workbench-remote.yml"
@@ -61,6 +63,19 @@ jobs:
         java -cp /tmp/bh-tests com.koolkatze.fm1offline.BlackholeMirrorTest /tmp/mirror-vectors.bin
         cc -std=c99 -Wall -Wextra -Werror tests/blackhole_mirror_test.c -o /tmp/bh-tests/mirror-test
         /tmp/bh-tests/mirror-test /tmp/mirror-vectors.bin
+        cc -std=c99 -Wall -Wextra -Werror tests/blackhole_flash_ok_test.c -o /tmp/bh-tests/flash-test
+        /tmp/bh-tests/flash-test
+        grep -Fq 'flash_ok = FM1B_FLASH_JEDEC_OK(id)' build/ctl1-upstream/base/device/main_fm1.c
+        grep -Fq 'id_prefix = "FM-1_9105"' build/ctl1-upstream/app/fm1.toml
+        python3 - <<'PY'
+        from pathlib import Path
+        for f in Path('build/physical-fm1-remote').glob('*.fwsc'):
+            data = f.read_bytes()
+            product = ''.join(chr((data[i*48+47]-i-1)&255) for i in range(20) if data[i*48+47] != 0x7d)
+            assert product == 'FM-1_910500', (f, product)
+            assert b'FELUCCA-LOADER-1' in data, f
+            print(f.name, product)
+        PY
         test -s build/physical-fm1-remote/Blackhole-Remote-USB-EXPERIMENTAL.fwsc
         test -s build/physical-fm1-remote/Blackhole-Remote-BLE-EXPERIMENTAL.fwsc
         grep -q 'wb_remote_input();' build/ctl1-upstream/app/ui.c
@@ -93,7 +108,7 @@ jobs:
       packages: build/physical-fm1-remote/*.fwsc
 
   release-mirror-beta:
-    name: Release Blackhole Remote USB Mirror (experimental beta 4)
+    name: Release Blackhole Remote USB Mirror (experimental beta 5)
     needs: experimental-physical-firmware
     if: ${{ success() && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
@@ -110,18 +125,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=blackhole-remote-v0.1.0-beta.4
+          tag=blackhole-remote-v0.1.0-beta.5
           if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
-            echo "Beta 4 already exists; not overwriting it."
+            echo "Beta 5 already exists; not overwriting it."
             exit 0
           fi
           source=downloaded/build/physical-fm1-remote
           mkdir -p dist
-          cp "$source/Blackhole-Remote-BLE-EXPERIMENTAL.fwsc" dist/Blackhole-Remote-Mirror-v0.1.0-beta.4-Bluetooth-USB.fwsc
-          cp "$source/Blackhole-Remote-USB-EXPERIMENTAL.fwsc" dist/Blackhole-Remote-Mirror-v0.1.0-beta.4-USB-Only.fwsc
+          cp "$source/Blackhole-Remote-BLE-EXPERIMENTAL.fwsc" dist/Blackhole-Remote-Mirror-v0.1.0-beta.5-Bluetooth-USB.fwsc
+          cp "$source/Blackhole-Remote-USB-EXPERIMENTAL.fwsc" dist/Blackhole-Remote-Mirror-v0.1.0-beta.5-USB-Only.fwsc
           (cd dist && sha256sum ./*.fwsc > SHA256SUMS.txt)
           cat > dist/notes.md <<'NOTES'
-          # Blackhole Remote Mirror beta 4
+          # Blackhole Remote Mirror beta 5
           Experimental physical FM-1 controller (not an Android APK).
           Install once, with a recovery method ready. Workbench v0.2.16 or later
           can then mirror the emulated firmware's 240x240 RGB565 LCD over USB
@@ -129,9 +144,15 @@ jobs:
           The physical controls continue to work as MIDI; audio is on the phone.
           On disconnect or timeout the original Blackhole controller UI returns.
           USB button/key state snapshots and MASTER refresh aid retransmission.
+          Beta 5 backports fm1-base e75b072: both the original Puya P25Q80
+          (856014) and newer UC25HQ80 (B36014) are permitted. Unknown flash
+          chips remain blocked. Distinct package identity: FM-1_910500.
+          An older Blackhole which never starts its update loader cannot
+          receive this fix using its blocked MIDI installer. Use the documented
+          ROM download-mode recovery with a verified per-unit backup first.
           Compiled in CI, not verified on real FM-1 hardware. Preserve a stock
           rescue method. Never unplug during a user-confirmed physical update.
           NOTES
           gh release create "$tag" dist/*.fwsc dist/SHA256SUMS.txt \
             --repo "$GH_REPO" --target "$GITHUB_SHA" --prerelease \
-            --title "Blackhole Remote Mirror — v0.1.0 beta 4" --notes-file dist/notes.md
+            --title "Blackhole Remote Mirror — v0.1.0 beta 5" --notes-file dist/notes.md

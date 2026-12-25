@@ -381,7 +381,7 @@ final class PhysicalFm1Installer {
                 + "Identidad del paquete: " + pkg.product + "\n"
                 + "FM-1 detectado: " + target.text + "\n"
                 + "Transporte: USB MIDI (nunca Bluetooth)\n\n"
-                + (pkg.expectsBlackholeMirror() ? "Blackhole Mirror se comprobará por capacidad de pantalla, no solo por su identidad 9100.\n\n" : "")
+                + (pkg.expectsBlackholeMirror() ? "Blackhole Mirror se comprobará por capacidad de pantalla, además de su identidad.\n\n" : "")
                 + "ATENCIÓN: esta operación modifica la memoria del FM-1 físico. "
                 + "Un corte de conexión o un firmware defectuoso puede dejarlo inutilizable. "
                 + "El procedimiento será bajo tu propia responsabilidad. "
@@ -440,6 +440,20 @@ final class PhysicalFm1Installer {
                 // acknowledgement. Read-only identify the re-enumerated device.
                 link = waitFor(id -> id.loader, checkError == null ? 30000 : 10000, selected, usbBaseline);
                 if (link == null) {
+                    if (checkError instanceof Fm1OtaTransfer.InterruptedTransfer) {
+                        Fm1OtaTransfer.Stats st = ((Fm1OtaTransfer.InterruptedTransfer) checkError).stats;
+                        if (st.served == 0 && st.ignored == 0 && st.lastAddress < 0) {
+                            phase = "inicio de comprobación";
+                            String hint = "";
+                            if ("FM-1_9100".equals(target.text))
+                                hint = " Blackhole antiguo solo admite el chip Puya P25Q80. "
+                                    + "En FM-1 nuevos (UC25HQ80) el firmware vuelve a su interfaz sin entrar al cargador. "
+                                    + "Comprueba el JEDEC y haz una copia de flash completa por modo ROM con FM-1 Flasher para Android; "
+                                    + "no repitas esta instalación MIDI a ciegas.";
+                            throw new IOException("El FM-1 no solicitó ningún bloque y no apareció el cargador. "
+                                    + "No se transfirieron datos del firmware seleccionado." + hint, checkError);
+                        }
+                    }
                     if (checkError != null) throw new IOException("Comprobación: " + checkError.getMessage()
                             + ". No apareció el cargador; no se ha confirmado una instalación.", checkError);
                     throw new IOException("No apareció el cargador USB de actualización.");
@@ -475,7 +489,7 @@ final class PhysicalFm1Installer {
                             + (actual == null ? "sin respuesta" : actual.text) + "; esperada: " + pkg.product);
                 boolean mirror = pkg.expectsBlackholeMirror() && restarted.awaitMirror(2500);
                 if (pkg.expectsBlackholeMirror() && !mirror)
-                    throw new IOException("El FM-1 vuelve a mostrar Blackhole, pero no anuncia Mirror beta 4. "
+                    throw new IOException("El FM-1 vuelve a mostrar Blackhole, pero no anuncia la capacidad Mirror. "
                             + "La identidad 9100 también corresponde a versiones anteriores; no se confirma la actualización"
                             + (writeError == null ? "." : ". " + writeError.getMessage()));
                 if (!writeConfirmed && !(mirror && !initialMirror && target != null && !target.loader))
