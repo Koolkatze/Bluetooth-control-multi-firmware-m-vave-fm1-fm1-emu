@@ -36,7 +36,9 @@ final class FirmwareUpdater {
     private static final String CATALOG_ROOT =
             "https://raw.githubusercontent.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/master/web/";
     private static final String HUB_CATALOG = "https://thefirmwarehub.com/catalog.json";
-    private static final int MAX_CATALOG = 1024 * 1024;
+    private static final int MAX_CATALOG = 2 * 1024 * 1024;
+    // The full Hub includes metadata for several devices and already exceeds 1 MiB.
+    private static final int MAX_HUB_CATALOG = 8 * 1024 * 1024;
     private static final int MAX_PACKAGE = 15 * 1024 * 1024;
     private final Activity activity;
     private final WebView web;
@@ -232,8 +234,10 @@ final class FirmwareUpdater {
                 item.put("byo", true);
                 item.put("unavailable", "FW Hub lists this entry without a downloadable .fwsc");
             }
-            if (!item.has("license"))
-                item.put("license", h.optString("license", ""));
+            String hubLicense = h.isNull("lic") ? "" : h.optString("lic", "");
+            if (hubLicense.isEmpty() && !h.isNull("license")) hubLicense = h.optString("license", "");
+            if (!hubLicense.isEmpty()) item.put("license", hubLicense);
+            else if (!item.has("license")) item.put("license", "see the repository");
             combined.put(id, item);
         }
         JSONArray out = new JSONArray();
@@ -255,7 +259,7 @@ final class FirmwareUpdater {
              * fetch discovers new IDs and up-to-date versions immediately. */
             try {
                 JSONObject liveHub = new JSONObject(new String(
-                        download(HUB_CATALOG + "?nocache=" + System.currentTimeMillis(), MAX_CATALOG),
+                        download(HUB_CATALOG + "?nocache=" + System.currentTimeMillis(), MAX_HUB_CATALOG),
                         StandardCharsets.UTF_8));
                 newest = mergeHubCatalog(newest, liveHub.getJSONArray("firmwares"));
             } catch (Exception error) {
@@ -298,7 +302,7 @@ final class FirmwareUpdater {
             checked++;
             JSONObject candidate = remote.get(id);
             String label = current.optString("name", id);
-            if (candidate == null || !eligible(current) || !eligible(candidate)
+            if (candidate == null || !eligible(candidate)
                     || candidate.optString("package").isEmpty()) {
                 notifyPage("skipped", id, "", label + ": sin actualización compatible", changed, checked, total);
                 continue;

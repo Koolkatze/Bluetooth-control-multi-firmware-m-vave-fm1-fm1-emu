@@ -1,5 +1,5 @@
 // The FM-1 page's catalog (web/firmwares.json) from the FM-1 Firmware Hub's (thefirmwarehub.com,
-// zvenson's): every firmware it lists that runs here, its package fetched from the Hub (whose
+// zvenson's): every firmware it lists (emulator compatibility not guaranteed), its package fetched from the Hub (whose
 // packages never change under their name, sent with Access-Control-Allow-Origin: *; an old one is
 // removed when a new version comes, and web/fwsc.js then asks the Hub's catalog), then our
 // own list, web/firmwares-own.json (hand-edited: FM-1 SID, M-VAVE's own, ... the firmwares the Hub
@@ -22,6 +22,7 @@ const FIRST = ["mvave", "felucca", "felucca-salt"];
 
 const arg = process.argv.find((a) => a.startsWith("--catalog="));
 const hub = arg ? JSON.parse(readFileSync(arg.slice(10))) : await (await fetch(HUB + "catalog.json")).json();
+if (!Array.isArray(hub.firmwares) || !hub.firmwares.length) throw Error("Missing or empty FM-1 Hub catalog");
 const cur = JSON.parse(readFileSync(OUT));
 const ownFile = JSON.parse(readFileSync(OWN));
 const own = ownFile.firmwares;
@@ -50,28 +51,23 @@ function ourId(h) {
   return h.id;
 }
 
-// a repository's licence (GitHub's SPDX id), for firmwares new to the list
-async function licence(repo) {
-  try {
-    const headers = { "User-Agent": "fm1-emu hub_catalog" };
-    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-    const r = await fetch(`https://api.github.com/repos/${repo}`, { headers });
-    const j = await r.json();
-    const id = j.license?.spdx_id;
-    return id && id !== "NOASSERTION" ? id : "see the repository";
-  } catch {
-    return "see the repository";
-  }
-}
+// The live Hub now publishes the repository licence directly as `lic`.
+// Do not treat unknown or absent licences as permission to redistribute.
+const knownLicence = (h, o) => {
+  const value = typeof h.lic === "string" && h.lic.trim() ? h.lic.trim() :
+    typeof h.license === "string" && h.license.trim() ? h.license.trim() : "";
+  return value || o.license || "see the repository";
+};
 
 const firmwares = [];
 const listed = new Set();
 for (const h of hub.firmwares) {
-  if (!h.id || !h.name) continue;
+  if (!/^[a-zA-Z0-9_-]{1,90}$/.test(h.id || "") || !h.name) continue;
   const id = ourId(h);
   listed.add(id);
   const o = old.get(id) || {};
-  const packaged = typeof h.pkg === "string" && h.pkg.trim().length > 0;
+  const packaged = typeof h.pkg === "string" && h.pkg.trim().length > 0 &&
+    new URL(h.pkg, HUB).protocol === "https:";
   /* Some Hub records are link-only, or their author's package is not
    * mirrored. Show them without implying that our emulator can run them. */
   firmwares.push({
@@ -79,7 +75,7 @@ for (const h of hub.firmwares) {
     name: h.name,
     version: String(h.version ?? ""),
     author: o.author || h.author || "community",
-    license: o.license || (h.repo ? await licence(h.repo) : "see the repository"),
+    license: knownLicence(h, o),
     about: o.about || h.what || "See the firmware's Hub listing for details.",
     repo: o.repo || (h.repo ? `https://github.com/${h.repo}` : h.site || HUB),
     ...(packaged ? { package: new URL(h.pkg, HUB).href } :
@@ -118,7 +114,7 @@ const entry = (f) => {
 };
 const note = "Community firmwares for the M-VAVE FM-1: the FM-1 Firmware Hub's list (thefirmwarehub.com, " +
   "tools/hub_catalog.mjs; its packages fetched from the Hub), then our own list (web/firmwares-own.json: " +
-  "this repository's FM-1 SID, M-VAVE's own, a few from fm1-editor.com/firmware). Generated: edit " +
+  "this repository's FM-1 SID, M-VAVE's own, releases from fm1-editor.com/firmware). Generated: edit " +
   "web/firmwares-own.json (the default too), not this file. The web page fetches each package when started and " +
   "unpacks it with web/fwsc.js; tools/fetch_firmwares.mjs does the same into reference/firmwares for " +
   "fm1-live. \"hub\": the firmware's id on the Hub (its card: thefirmwarehub.com/#fw-<hub>).";

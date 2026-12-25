@@ -306,7 +306,7 @@ if (DEVICE === "fm1") {
     const play = el("button", "", linkOnly ? "Solo ficha" : "Play");
     if (linkOnly) {
       play.disabled = true;
-      play.title = "FW Hub no publica un .fwsc descargable";
+      play.title = f.unavailable || "No hay un .fwsc verificado en el catálogo";
     }
     play.type = "button";
     play.setAttribute("aria-label", `Play ${f.name}`);
@@ -323,6 +323,7 @@ if (DEVICE === "fm1") {
     else if (linkOnly) {
       links.append(link(f.repo || hubCard(f), "autor / fuente ↗"));
       if (f.hub) links.append(link(hubCard(f), "ver en FW Hub ↗"));
+      else if (f.installer) links.append(link(f.installer, "publicación del autor ↗"));
     }
     else {
       links.append(link(f.repo, `source · ${f.license} ↗`));
@@ -337,7 +338,7 @@ if (DEVICE === "fm1") {
     const card = el("li", "",
       el("div", "head", el("b", "", f.name), el("span", "dim", f.version), play),
       el("div", "by", by),
-      el("p", "what", linkOnly ? "Ficha de FW Hub: sin paquete .fwsc para emulación. " + (f.about || "") :
+      el("p", "what", linkOnly ? "Ficha informativa: sin paquete .fwsc verificado para emulación. " + (f.about || "") :
         f.byo && DEVICE === "fm1" ? "The firmware the FM-1 ships with: a DX7-style FM synth, both cores running. " +
         "Bring your own copy (see below)." : f.about));
     if (DEVICE === "fm1" && MIDI_NOTES[f.id]) card.append(el("div", "midi", MIDI_NOTES[f.id]));
@@ -494,7 +495,7 @@ function showFirmware() {
     parts = [b, "Opened from this computer; kept with its saved flash after Start."];
   } else if (fw.byo && !((DEVICE === "fm1" && fw.id === "mvave") || (DEVICE === "smk37" && fw.id === "stock"))) {
     const h = document.createElement("a");
-    h.href = fw.hub ? hubCard(fw) : fw.repo;
+    h.href = fw.hub ? hubCard(fw) : fw.installer || fw.repo;
     h.textContent = "Ver firmware en FW Hub / web del autor ↗";
     parts = [b, "Este firmware figura en el catálogo, pero no tiene .fwsc disponible para cargar en el emulador. ", h];
   } else if (fw.byo) {

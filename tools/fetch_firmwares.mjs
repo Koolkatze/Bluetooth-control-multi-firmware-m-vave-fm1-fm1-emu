@@ -6,7 +6,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const { appFromPackage, fetchPackage } = await import(new URL("../web/fwsc.js", import.meta.url));
 const root = new URL("..", import.meta.url).pathname;
 const cat = JSON.parse(readFileSync(root + "web/firmwares.json"));
-const want = new Set(process.argv.slice(2));
+const cli = process.argv.slice(2);
+const want = new Set(cli.filter(a => a !== "--baselined"));
+const baseline = cli.includes("--baselined") ? JSON.parse(readFileSync(root + "tests/catalog.json")) : null;
 mkdirSync(root + "reference/firmwares", { recursive: true });
 // A site that is busy (429, 5xx) or drops the connection gets three more tries; what failed is
 // said, as the download then may not be the catalog's own package (fetchPackage falls back).
@@ -27,6 +29,7 @@ async function patient(url, opts) {
 }
 for (const f of cat.firmwares) {
   if (want.size && !want.has(f.id)) continue;
+  if (baseline && !Object.hasOwn(baseline, f.id)) continue;
   if (f.byo) continue;                     // M-VAVE's own: fm1-live --fwsc FM-1.fwsc
   try {
     failed.length = 0;

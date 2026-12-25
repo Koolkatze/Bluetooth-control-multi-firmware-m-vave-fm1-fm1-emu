@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Play every catalog firmware with the JIT and interpreted, and check the audio against tests/catalog.json.
 
-    tools/catalog_check.py [--live target/release/fm1-live] [--shard I/N] [--jobs N] [--update] [ID ...]
+    tools/catalog_check.py [--live target/release/fm1-live] [--shard I/N] [--jobs N] [--update] [--baselined] [ID ...]
 
 Each firmware in web/firmwares.json (fetched into reference/firmwares/ by tools/fetch_firmwares.mjs)
 plays 8 s at 240 MHz with keys, MIDI and PLAY on a script, as a fm1-live --bench. It fails when
@@ -30,6 +30,9 @@ live = opt("--live", "target/release/fm1-live")
 shard, shards = map(int, opt("--shard", "0/1").split("/"))
 jobs = int(opt("--jobs", str(os.cpu_count() or 2)))
 update = "--update" in args
+baselined = "--baselined" in args
+if update and baselined:
+    raise SystemExit("--update and --baselined are mutually exclusive")
 ids = [a for a in args if not a.startswith("--")]
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -84,6 +87,9 @@ def check(fid, want):
 
 golden = json.load(open(golden_path)) if os.path.exists(golden_path) else {}
 cat = [f["id"] for f in json.load(open(os.path.join(root, "web", "firmwares.json")))["firmwares"] if not f.get("byo")]
+if baselined:
+    print(f"Regression baseline: {sum(fid in golden for fid in cat)} entries; newly catalogued entries require separate compatibility testing")
+    cat = [fid for fid in cat if fid in golden]
 todo = [fid for k, fid in enumerate(cat) if k % shards == shard and (not ids or fid in ids)]
 with concurrent.futures.ThreadPoolExecutor(max(1, jobs // 2)) as pool:   # (two runs per firmware)
     results = list(pool.map(lambda fid: check(fid, golden.get(fid)), todo))

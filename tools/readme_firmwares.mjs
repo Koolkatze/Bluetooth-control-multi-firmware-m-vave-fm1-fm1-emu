@@ -25,7 +25,7 @@ for (const t of TABLES) {
     const name = `[${cell(`${f.name} ${f.version}`.trim())}](${t.page}?fw=${f.id})`;
     const who = f.porter ? `${f.author} (port: ${f.porter})` : f.author;
     const by = f.repo ? `[${cell(who)}](${f.repo})` : cell(who);
-    return `| ${name} | ${by} | ${cell(blurb(f))}${f.byo ? ` Bring your own \`${t.stock}\`.` : ""} |`;
+    return `| ${name} | ${by} | ${cell(blurb(f))}${f.byo ? (f.unavailable ? " Source link only; not directly playable." : ` Bring your own \`${t.stock}\`.`) : ""} |`;
   });
   const table = ["| Firmware (opens it on the page) | By | What it is |", "|---|---|---|", ...rows].join("\n");
   const BEGIN = `<!-- ${t.marker}: node tools/readme_firmwares.mjs -->`, END = `<!-- /${t.marker} -->`;
