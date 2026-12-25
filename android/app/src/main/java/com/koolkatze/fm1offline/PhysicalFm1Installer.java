@@ -11,6 +11,8 @@ import android.media.midi.MidiOutputPort;
 import android.media.midi.MidiReceiver;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import java.util.Arrays;
 import android.util.Base64;
 import android.util.Log;
 import android.webkit.WebView;
@@ -52,7 +54,8 @@ final class PhysicalFm1Installer {
     private static final int CHUNK_LIMIT = 48 * 1024;
     private static final long DISCOVERY_TIMEOUT_MS = 90_000L;
     private static final long REPROBE_INTERVAL_MS = 4_000L;
-    private static final byte[] SUCCESS = new byte[]{'s','u','c','c','e','s','s',0};
+    // The device itself can retry a read 3 x 5 s; allow that entire window.
+    private static final long CHECK_IDLE_MS = 22_000L, WRITE_IDLE_MS = 180_000L;
 
     private final MainActivity activity;
     private final MidiManager midi;
@@ -255,13 +258,13 @@ final class PhysicalFm1Installer {
     }
 
     private void searchUntilConnected(Fm1OtaProtocol.Package pkg, int generation) {
-        final long startedAt = System.currentTimeMillis();
+        final long startedAt = SystemClock.elapsedRealtime();
         final Map<Integer, Long> probeTimes = new HashMap<>();
         boolean foundAnotherUsbDevice = false;
         boolean reportedNotMidi = false;
         try {
             while (!closed && discoveryGeneration == generation
-                    && System.currentTimeMillis() - startedAt < DISCOVERY_TIMEOUT_MS) {
+                    && SystemClock.elapsedRealtime() - startedAt < DISCOVERY_TIMEOUT_MS) {
                 List<MidiDeviceInfo> devices = usbDevices();
                 if (devices.isEmpty()) {
                     // Android may see a USB data device without exposing any
@@ -280,7 +283,7 @@ final class PhysicalFm1Installer {
                     MidiDeviceInfo selected = null;
                     Fm1OtaProtocol.Identity selectedIdentity = null;
                     int matched = 0;
-                    long now = System.currentTimeMillis();
+                    long now = SystemClock.elapsedRealtime();
                     for (MidiDeviceInfo info : devices) {
                         if (closed || generation != discoveryGeneration) return;
                         long last = probeTimes.containsKey(info.getId())
@@ -378,6 +381,7 @@ final class PhysicalFm1Installer {
                 + "Identidad del paquete: " + pkg.product + "\n"
                 + "FM-1 detectado: " + target.text + "\n"
                 + "Transporte: USB MIDI (nunca Bluetooth)\n\n"
+                + (pkg.expectsBlackholeMirror() ? "Blackhole Mirror se comprobará por capacidad de pantalla, no solo por su identidad 9100.\n\n" : "")
                 + "ATENCIÓN: esta operación modifica la memoria del FM-1 físico. "
                 + "Un corte de conexión o un firmware defectuoso puede dejarlo inutilizable. "
                 + "El procedimiento será bajo tu propia responsabilidad. "
@@ -407,62 +411,100 @@ final class PhysicalFm1Installer {
     }
 
     private void install(MidiDeviceInfo selected, Fm1OtaProtocol.Package pkg) {
+        String phase = "identificación";
+        Link link = null;
+        Fm1OtaProtocol.Identity target = null;
+        boolean initialMirror = false, writeConfirmed = false;
+        Set<Integer> usbBaseline = new HashSet<>();
+        for (MidiDeviceInfo dev : usbDevices()) usbBaseline.add(dev.getId());
         try {
-            // The FM-1's loader can re-enumerate under a generic USB MIDI
-            // descriptor. Save USB IDs that existed before the OTA, and also
-            // accept devices which appear ONLY after its reboot. Never probe
-            // arbitrary pre-existing MIDI gear just because it is connected.
-            Set<Integer> usbBaseline = new HashSet<>();
-            for (MidiDeviceInfo dev : usbDevices()) usbBaseline.add(dev.getId());
-            Fm1OtaProtocol.Identity target;
-            Link link = Link.open(midi, selected, ui);
-            try {
-                target = handshake(link, 2);
-                if (target == null) throw new IOException("El FM-1 dejó de responder antes de comenzar.");
-                validateTarget(target, pkg);
-                if (target.open) armStockUpdate(link, pkg);
-                if (!target.loader) {
-                    notifyPage("checking", "FM-1 comprobando el firmware seleccionado…", 1);
-                    link.send(Fm1OtaProtocol.UPGRADE);
-                    sleep(2000);
-                    serve(link, pkg.image, Fm1OtaProtocol.FINISH_CHECK, 8000, false);
-                }
-            } finally { link.close(); }
+            link = Link.open(midi, selected, ui);
+            target = handshake(link, 2);
+            if (target == null) throw new IOException("El FM-1 dejó de responder antes de comenzar.");
+            validateTarget(target, pkg);
+            if (!target.loader && pkg.expectsBlackholeMirror()) initialMirror = link.awaitMirror(1800);
+            if (target.open && !target.loader) armStockUpdate(link, pkg);
             if (!target.loader) {
-                notifyPage("loader", "Esperando al cargador de actualización del FM-1…", 8);
-                sleep(3000);
+                phase = "comprobación";
+                notifyPage("checking", "FM-1 comprobando el firmware seleccionado…", 1);
+                link.send(Fm1OtaProtocol.UPGRADE);
+                // Read the first request immediately, including requests that arrive before
+                // the progress page redraws. Never wait 2 seconds before servicing USB.
+                Exception checkError = null;
+                try { serve(link, pkg.image, Fm1OtaProtocol.FINISH_CHECK, CHECK_IDLE_MS, false); }
+                catch (Exception err) { checkError = err; Log.w(TAG, "OTA check interrupted", err); }
+                link.close(); link = null;
+                phase = "cambio al cargador";
+                notifyPage("loader", "Comprobando si el FM-1 ha entrado al cargador…", 8);
+                // A reset can remove the USB endpoint BEFORE Android receives the last
+                // acknowledgement. Read-only identify the re-enumerated device.
+                link = waitFor(id -> id.loader, checkError == null ? 30000 : 10000, selected, usbBaseline);
+                if (link == null) {
+                    if (checkError != null) throw new IOException("Comprobación: " + checkError.getMessage()
+                            + ". No apareció el cargador; no se ha confirmado una instalación.", checkError);
+                    throw new IOException("No apareció el cargador USB de actualización.");
+                }
             } else {
+                // An already identified loader needs only the write phase. Do not close
+                // and reopen it or discard the requests made during identification.
                 notifyPage("loader", "FM-1 ya está en modo actualización: reanudando…", 8);
             }
-            try (Link ota = target.loader
-                    ? waitFor(id -> id.loader, 15000, selected, usbBaseline)
-                    : waitFor(id -> id.loader, 30000, selected, usbBaseline)) {
-                if (ota == null) throw new IOException("No apareció el cargador USB de actualización. "
-                        + "Reconecta el FM-1 en modo actualización y reintenta con el mismo archivo.");
-                notifyPage("writing", "Escribiendo firmware en FM-1. NO desconectes el cable.", 10);
-                ota.send(Fm1OtaProtocol.UPGRADE);
-                sleep(2000);
-                serve(ota, pkg.image, Fm1OtaProtocol.FINISH_WRITE, 180000, true);
+            phase = "escritura";
+            notifyPage("writing", "Escribiendo firmware en FM-1. NO desconectes el cable.", 10);
+            Exception writeError = null;
+            try {
+                link.send(Fm1OtaProtocol.UPGRADE);
+                serve(link, pkg.image, Fm1OtaProtocol.FINISH_WRITE, WRITE_IDLE_MS, true);
+                writeConfirmed = true;
+            } catch (Exception err) {
+                writeError = err;
+                Log.w(TAG, "OTA write interrupted; verifying read-only", err);
             }
+            link.close(); link = null;
+            phase = "verificación tras reinicio";
             notifyPage("reboot", "Esperando el reinicio y verificando la identidad…", 99);
-            sleep(3000);
-            try (Link restarted = waitFor(id -> !id.loader, 40000, selected, usbBaseline)) {
-                if (restarted == null)
-                    throw new IOException("El FM-1 no volvió a conectarse. "
-                            + "No se puede confirmar la instalación; revisa el modo de recuperación.");
-                Fm1OtaProtocol.Identity actual = handshake(restarted, 2);
+            try (Link restarted = waitFor(id -> !id.loader, writeConfirmed ? 40000 : 12000, selected, usbBaseline)) {
+                if (restarted == null) {
+                    if (writeError != null) throw new IOException("Escritura: " + writeError.getMessage()
+                            + ". El cargador no confirmó el reinicio.", writeError);
+                    throw new IOException("El FM-1 no volvió a conectarse. No se puede confirmar la instalación.");
+                }
+                Fm1OtaProtocol.Identity actual = restarted.identity;
                 if (actual == null || !pkg.product.equals(actual.text))
                     throw new IOException("El FM-1 regresó pero la identidad no coincide: "
-                            + (actual == null ? "sin respuesta" : actual.text)
-                            + "; esperada: " + pkg.product);
+                            + (actual == null ? "sin respuesta" : actual.text) + "; esperada: " + pkg.product);
+                boolean mirror = pkg.expectsBlackholeMirror() && restarted.awaitMirror(2500);
+                if (pkg.expectsBlackholeMirror() && !mirror)
+                    throw new IOException("El FM-1 vuelve a mostrar Blackhole, pero no anuncia Mirror beta 4. "
+                            + "La identidad 9100 también corresponde a versiones anteriores; no se confirma la actualización"
+                            + (writeError == null ? "." : ". " + writeError.getMessage()));
+                if (!writeConfirmed && !(mirror && !initialMirror && target != null && !target.loader))
+                    throw new IOException("El FM-1 está arrancado (" + actual.text + "), pero la escritura no fue confirmada"
+                            + (writeError == null ? "." : ": " + writeError.getMessage()));
+                notifyPage("done", "Instalado y verificado: " + pkg.product
+                        + (mirror ? " · Blackhole Mirror activo" : ""), 100);
             }
-            notifyPage("done", "Instalado y verificado: el FM-1 físico ejecuta " + pkg.product, 100);
         } catch (Exception error) {
-            Log.e(TAG, "Physical FM-1 USB update failed", error);
-            notifyPage("error", "Instalación física no completada: " + error.getMessage()
-                    + ". Si el equipo quedó en el cargador de actualización, "
-                    + "reintenta con el mismo paquete .fwsc y USB; evita apagarlo.", -1);
+            Log.e(TAG, "Physical FM-1 USB update failed at " + phase, error);
+            if (link != null) { link.close(); link = null; }
+            // Do not automatically repeat a destructive operation. Determine whether
+            // the actual device returned to its normal firmware or is still the loader.
+            String current = "";
+            try (Link observed = waitFor(id -> true, 6000, selected, usbBaseline)) {
+                if (observed != null && observed.identity != null) {
+                    if (observed.identity.loader) current = " El FM-1 sigue en modo cargador; conserva alimentación y reintenta solo con el mismo .fwsc.";
+                    else {
+                        current = " El FM-1 está arrancado: " + observed.identity.text + ".";
+                        if (pkg.expectsBlackholeMirror() && observed.awaitMirror(2500))
+                            current += " Mirror está disponible; prueba duplicar la LCD antes de volver a instalar.";
+                        else current += " No vuelvas a flashear hasta revisar este diagnóstico.";
+                    }
+                }
+            } catch (Exception ignored) {}
+            notifyPage("error", "Instalación física no confirmada · " + phase + ": " + error.getMessage()
+                    + (current.isEmpty() ? " No se detectó el FM-1 tras el fallo; evita apagarlo si está en actualización." : current), -1);
         } finally {
+            if (link != null) link.close();
             flashing = false;
             cleanupUpload();
         }
@@ -487,9 +529,9 @@ final class PhysicalFm1Installer {
     private static byte[] query(Link link, int command, byte[] request) throws Exception {
         link.clear();
         link.send(Fm1OtaProtocol.frame(command, request));
-        long until = System.currentTimeMillis() + 1500L;
-        while (System.currentTimeMillis() < until) {
-            byte[] response = link.read(Math.max(1, until - System.currentTimeMillis()));
+        long until = SystemClock.elapsedRealtime() + 1500L;
+        while (SystemClock.elapsedRealtime() < until) {
+            byte[] response = link.read(Math.max(1, until - SystemClock.elapsedRealtime()));
             if (response == null) continue;
             byte[] payload = Fm1OtaProtocol.queryPayload(response, command);
             if (payload != null) return payload;
@@ -499,50 +541,29 @@ final class PhysicalFm1Installer {
 
     private void serve(Link link, byte[] image, long expectedFinish,
                        long timeoutIdle, boolean writePhase) throws Exception {
-        long last = System.currentTimeMillis();
-        int served = 0;
-        while (true) {
-            byte[] message = link.read(850);
-            if (message == null) {
-                if (System.currentTimeMillis() - last > timeoutIdle)
-                    throw new IOException("FM-1 dejó de solicitar bloques por USB MIDI");
-                continue;
-            }
-            Fm1OtaProtocol.ReadRequest req = Fm1OtaProtocol.readRequest(message);
-            if (req == null) continue;
-            last = System.currentTimeMillis();
-            if (req.address == Fm1OtaProtocol.FINISH_CHECK ||
-                    req.address == Fm1OtaProtocol.FINISH_WRITE) {
-                link.send(Fm1OtaProtocol.response(req.address, SUCCESS, 0, SUCCESS.length, req.flags));
-                if (req.address == expectedFinish) return;
-                continue;
-            }
-            if (req.length < 0 || req.length > Fm1OtaProtocol.MAX_REQUEST ||
-                    req.address > image.length || req.length > (long)image.length - req.address)
-                throw new IOException("El FM-1 solicitó un bloque fuera del archivo .fwsc; operación detenida.");
-            sleep(10);
-            link.send(Fm1OtaProtocol.response(req.address, image, (int)req.address,
-                    req.length, req.flags));
-            served++;
-            if (writePhase && served % 12 == 0) {
-                int percent = (int)Math.min(98L,
-                        10L + (req.address + req.length) * 88L / image.length);
-                notifyPage("writing", "Escribiendo firmware físico: " + percent
-                        + "% · NO desconectes el USB", percent);
-            }
-        }
+        Fm1OtaTransfer.serve(link, image, expectedFinish, timeoutIdle,
+                new Fm1OtaTransfer.Clock() {
+                    public long now() { return SystemClock.elapsedRealtime(); }
+                    public void pause(long ms) throws InterruptedException { sleep(ms); }
+                }, stats -> {
+                    if (stats.served == 1 || stats.served % 12 == 0) {
+                        if (writePhase) {
+                            int percent = (int)Math.min(98L, 10L + (stats.lastAddress + stats.lastLength) * 88L / image.length);
+                            notifyPage("writing", "Escribiendo firmware físico: " + percent
+                                    + "% · " + stats.describe() + " · NO desconectes el USB", percent);
+                        } else notifyPage("checking", "Comprobando paquete: " + stats.describe(), 1);
+                    }
+                });
     }
 
     private static Fm1OtaProtocol.Identity handshake(Link link, int tries) throws Exception {
-        link.clear();
+        link.identities.clear();
         for (int n = 0; n < tries; ++n) {
             link.send(Fm1OtaProtocol.HANDSHAKE);
-            long until = System.currentTimeMillis() + 1000L;
-            while (System.currentTimeMillis() < until) {
-                byte[] msg = link.read(Math.max(1L, until - System.currentTimeMillis()));
-                if (msg == null) continue;
-                Fm1OtaProtocol.Identity id = Fm1OtaProtocol.identity(msg);
-                if (id != null) return id;
+            long until = SystemClock.elapsedRealtime() + 1000L;
+            while (SystemClock.elapsedRealtime() < until) {
+                Fm1OtaProtocol.Identity id = link.identities.poll(Math.max(1L, until - SystemClock.elapsedRealtime()), TimeUnit.MILLISECONDS);
+                if (id != null) { link.identity = id; return id; }
             }
         }
         return null;
@@ -554,15 +575,14 @@ final class PhysicalFm1Installer {
 
     private Link waitFor(IdentityFilter filter, long timeout, MidiDeviceInfo selected,
                          Set<Integer> usbBaseline) throws Exception {
-        long until = System.currentTimeMillis() + timeout;
-        while (System.currentTimeMillis() < until) {
+        long until = SystemClock.elapsedRealtime() + timeout;
+        while (SystemClock.elapsedRealtime() < until) {
             for (MidiDeviceInfo candidate : usbDevices()) {
                 // Only a user-selected USB FM-1 and devices appearing at the
                 // same USB port during reboot are allowed. Identity validation
                 // below remains mandatory before any firmware bytes are sent.
                 if (candidate.getId() != selected.getId()
-                        && usbBaseline.contains(candidate.getId())
-                        && !looksLikeFm1(candidate)) continue;
+                        && usbBaseline.contains(candidate.getId())) continue;
                 try {
                     Link link = Link.open(midi, candidate, ui);
                     Fm1OtaProtocol.Identity id;
@@ -577,15 +597,6 @@ final class PhysicalFm1Installer {
             sleep(750);
         }
         return null;
-    }
-
-    private static boolean looksLikeFm1(MidiDeviceInfo info) {
-        String name = info.getProperties().getString(MidiDeviceInfo.PROPERTY_NAME, "");
-        String maker = info.getProperties().getString(MidiDeviceInfo.PROPERTY_MANUFACTURER, "");
-        String text = (name + " " + maker).toLowerCase(java.util.Locale.ROOT);
-        return text.contains("fm-1") || text.contains("m-vave")
-                || text.contains("felucca") || text.contains("jieli")
-                || text.contains("ota-") || text.contains("ctl-1");
     }
 
     private List<MidiDeviceInfo> usbDevices() {
@@ -615,7 +626,19 @@ final class PhysicalFm1Installer {
      * A MIDI port pair. Android's physical MIDI device's output port goes
      * TO the phone; its input port receives our SysEx FROM the phone.
      */
-    private static final class Link implements AutoCloseable {
+    private static final class Link implements AutoCloseable, Fm1OtaTransfer.Link {
+        final MidiManager manager;
+        Fm1OtaProtocol.Identity identity;
+        final ArrayBlockingQueue<Fm1OtaProtocol.Identity> identities = new ArrayBlockingQueue<>(8);
+        volatile boolean mirrorAdvertised;
+        final MidiPanelMapper signalParser = new MidiPanelMapper();
+        final MidiPanelMapper.Sink signalSink = new MidiPanelMapper.Sink() {
+            public void midi(byte[] bytes) {}
+            public void panel(int kind, int id, int value) {}
+            public void remoteSignal(int cc, int value) {
+                if (cc == BlackholeMirror.CAPABILITY_CC && value == BlackholeMirror.CAPABILITY_VALUE) mirrorAdvertised = true;
+            }
+        };
         final MidiDevice device;
         final MidiInputPort input;
         final MidiOutputPort output;
@@ -625,6 +648,7 @@ final class PhysicalFm1Installer {
         final MidiReceiver receiver = new MidiReceiver() {
             @Override
             public void onSend(byte[] bytes, int offset, int count, long timestamp) {
+                signalParser.accept(Arrays.copyOfRange(bytes, offset, offset + count), signalSink);
                 synchronized (partial) {
                     for (int i = offset; i < offset + count; i++) {
                         int value = bytes[i] & 255;
@@ -635,9 +659,13 @@ final class PhysicalFm1Installer {
                             inSysex = true;
                         } else if (inSysex && value == 0xf7) {
                             partial.write(value);
-                            if (!messages.offer(partial.toByteArray())) {
+                            byte[] frame = partial.toByteArray();
+                            Fm1OtaProtocol.Identity id = Fm1OtaProtocol.identity(frame);
+                            if (id != null) {
+                                if (!identities.offer(id)) { identities.poll(); identities.offer(id); }
+                            } else if (!messages.offer(frame)) {
                                 messages.poll();
-                                messages.offer(partial.toByteArray());
+                                messages.offer(frame);
                             }
                             partial.reset();
                             inSysex = false;
@@ -653,8 +681,9 @@ final class PhysicalFm1Installer {
             }
         };
 
-        private Link(MidiDevice device, MidiInputPort input, MidiOutputPort output) {
-            this.device = device; this.input = input; this.output = output;
+        private Link(MidiManager manager, MidiDevice device, MidiInputPort input, MidiOutputPort output) {
+            this.manager = manager; this.device = device; this.input = input; this.output = output;
+            signalParser.setMode(MidiPanelMapper.Mode.REMOTE);
             output.connect(receiver);
         }
 
@@ -662,9 +691,23 @@ final class PhysicalFm1Installer {
                 throws Exception {
             CountDownLatch ready = new CountDownLatch(1);
             MidiDevice[] opened = new MidiDevice[1];
-            manager.openDevice(info, d -> { opened[0] = d; ready.countDown(); }, callback);
-            if (!ready.await(4500, TimeUnit.MILLISECONDS) || opened[0] == null)
-                throw new IOException("Android no pudo abrir el FM-1 como MIDI USB");
+            java.util.concurrent.atomic.AtomicBoolean expired = new java.util.concurrent.atomic.AtomicBoolean();
+            manager.openDevice(info, d -> {
+                synchronized (opened) {
+                    if (expired.get()) {
+                        if (d != null) try { d.close(); } catch (IOException ignored) {}
+                    } else opened[0] = d;
+                }
+                ready.countDown();
+            }, callback);
+            if (!ready.await(4500, TimeUnit.MILLISECONDS)) {
+                synchronized (opened) {
+                    expired.set(true);
+                    if (opened[0] != null) try { opened[0].close(); } catch (IOException ignored) {}
+                }
+                throw new IOException("Android tardó demasiado al abrir MIDI USB");
+            }
+            if (opened[0] == null) throw new IOException("Android no pudo abrir el FM-1 como MIDI USB");
             MidiInputPort input = opened[0].openInputPort(0);
             MidiOutputPort output = opened[0].openOutputPort(0);
             if (input == null || output == null) {
@@ -673,16 +716,37 @@ final class PhysicalFm1Installer {
                 opened[0].close();
                 throw new IOException("El dispositivo USB no tiene puertos MIDI bidireccionales");
             }
-            Link link = new Link(opened[0], input, output);
+            Link link = new Link(manager, opened[0], input, output);
             // Some USB-MIDI stacks drop SysEx immediately after a fresh
             // port opens. fm1_install.py waits 300 ms for exactly this.
             Thread.sleep(300L);
             return link;
         }
 
-        void send(byte[] message) throws IOException { input.send(message, 0, message.length); }
+        @Override public void send(byte[] message) throws IOException, InterruptedException {
+            // SysEx is a byte stream. Limit the USB burst to 64 USB-MIDI
+            // event packets (192 MIDI bytes), preserving F0/F7 and 3-byte boundaries.
+            for (int at = 0; at < message.length;) {
+                int n = Math.min(192, message.length - at);
+                input.send(message, at, n);
+                at += n;
+                if (at < message.length) Thread.sleep(2L);
+            }
+        }
 
-        byte[] read(long millis) throws InterruptedException {
+        @Override public boolean connected() {
+            for (MidiDeviceInfo info : manager.getDevices())
+                if (device.getInfo().getId() == info.getId()) return true;
+            return false;
+        }
+
+        boolean awaitMirror(long millis) throws InterruptedException {
+            long until = SystemClock.elapsedRealtime() + millis;
+            while (!mirrorAdvertised && connected() && SystemClock.elapsedRealtime() < until) Thread.sleep(100);
+            return mirrorAdvertised;
+        }
+
+        @Override public byte[] read(long millis) throws InterruptedException {
             return messages.poll(Math.max(1L, millis), TimeUnit.MILLISECONDS);
         }
 
@@ -694,7 +758,7 @@ final class PhysicalFm1Installer {
             try { output.close(); } catch (IOException ignored) {}
             try { input.close(); } catch (IOException ignored) {}
             try { device.close(); } catch (IOException ignored) {}
-            messages.clear();
+            messages.clear(); identities.clear();
         }
     }
 }

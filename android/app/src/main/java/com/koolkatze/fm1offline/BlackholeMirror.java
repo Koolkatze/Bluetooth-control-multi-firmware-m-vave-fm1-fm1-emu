@@ -13,12 +13,12 @@ public final class BlackholeMirror {
     private final byte[][] shown = new byte[TILES][];
     private byte[] pending, pendingPixels;
     private int pendingTile = -1, seq = 0, cursor = 0;
-    private long sentAt, lastWrite, lastFrame;
+    private long sentAt, lastWrite, lastFrame, lastCapability;
     private boolean started, capable, enabled = true, dirtySession = true;
     private int retries, ackedTiles;
     private String status = "Esperando Blackhole Mirror";
 
-    public synchronized void capability() { capable = true; }
+    public synchronized void capability(long now) { capable = true; lastCapability = now; }
     public synchronized boolean capable() { return capable; }
     public synchronized void setEnabled(boolean enabled) {
         this.enabled = enabled;
@@ -45,6 +45,9 @@ public final class BlackholeMirror {
     /** Called on a dedicated USB worker, never the audio or MIDI receiver thread. */
     public synchronized byte[] tick(long now) {
         if (!capable) return null;
+        // Blackhole advertises every 1.5 s. Stop sending if it no longer
+        // advertises, even if Android retained a stale USB session.
+        if (now - lastCapability > 7500) { reset(); return null; }
         boolean active = enabled && latest != null && now - lastFrame < 2500;
         if (pending != null) {
             if (now - sentAt < 220) return null;

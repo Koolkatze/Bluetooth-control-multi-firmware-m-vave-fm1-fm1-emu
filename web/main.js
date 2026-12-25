@@ -761,6 +761,7 @@ fwSel.addEventListener("change", () => {
   showFirmware();
   fwSel.blur();                 // back to playing from the keyboard
   if (node || nativeRunning) boot();
+  else if (USE_NATIVE_SYNTH && nativeWindow.FM1Android?.mirrorAvailable?.() && !startBtn.disabled) startBtn.click();
 });
 mhzSel.addEventListener("change", () => {
   mhz = Number(mhzSel.value);
@@ -1509,7 +1510,7 @@ function boot(options = {}) {
         nativeRunning = true;
         running = { native: true, seq, entry: DEV.key + f.id };
         screenFrame = frame = null; screenDirty = true;
-        setBoard(DEVICE === "SMK-37" ? 1 : 0);
+        setBoard(DEV.board);
         loadedUrl = got.url;
         startNativeLCDPoll();
         status.textContent = `${f.name} · motor nativo Rust · AAudio ${result.slice(3)} Hz`;
@@ -1683,6 +1684,12 @@ startBtn.addEventListener("click", async () => {
 nativeWindow.fm1StartFirmware = () => {
   if ((!node && !nativeRunning) || !startBtn.hidden) startBtn.click();
   else boot();
+};
+// Hardware capability, not a picker or a timer, authorizes automatic LCD start.
+// A running firmware is never restarted just because USB reconnects.
+nativeWindow.fm1AutoMirrorStart = () => {
+  if (DEVICE !== "fm1") return;
+  if (USE_NATIVE_SYNTH && !nativeRunning && !node && !startBtn.disabled) startBtn.click();
 };
 nativeWindow.fm1SetDisplayMode = (lcd) => setDisplayMode(Boolean(lcd));
 // Android native audio controls: the low-latency mode remains the recommended

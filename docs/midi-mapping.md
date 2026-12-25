@@ -1,5 +1,21 @@
 # M-VAVE FM-1 físico ↔ Workbench: MIDI USB-C y BLE
 
+## Recuperación de instalación física (Workbench 0.2.17)
+
+Durante una actualización, el puerto USB pertenece en exclusiva al instalador.
+Los bloques se responden inmediatamente y se permiten los reintentos del
+FM-1 (tres esperas de 5 s). Cada fase muestra el número de bloques,
+repeticiones y último offset. Si el dispositivo desaparece al reiniciar,
+se comprueba su identidad antes de continuar con el cargador; no se
+repite automáticamente una escritura que no se pudo confirmar.
+
+Si regresa a Blackhole, no instales otra vez por reflejo. Los paquetes beta 4
+publicados tienen la misma identidad FM-1_9100 que versiones anteriores.
+Comprueba **ⓘ → Pantalla FM-1 automática**: si anuncia Mirror y sincroniza la
+pantalla, está disponible la nueva capacidad. Si permanece en modo
+cargador, conserva alimentación y usa el mismo paquete; no inicies
+un firmware diferente ni desconectes durante escritura activa.
+
 ## Blackhole Remote Mirror (Workbench v0.2.16 / Blackhole beta 4)
 
 La ruta USB es ahora automática para un único FM-1 identificado por sus
@@ -11,9 +27,13 @@ LCD retiene momentáneamente el mutex nativo.
 
 Para ver **exactamente el LCD del firmware emulado en el FM-1 físico**,
 instala una vez **Blackhole Remote Mirror beta 4** (USB-only o Bluetooth+USB).
-Una vez conectado, inicia un firmware FM-1 en Workbench. En el menú MIDI
-puedes activar/desactivar «Duplicar LCD USB» y consultar los bloques
-confirmados. El audio sigue en el teléfono: la pantalla física recibe
+Desde Workbench v0.2.17, conecta el cable USB de datos: se detecta el
+FM-1, se reintenta automáticamente cada dos segundos y se duplica el LCD
+al recibir el saludo de Mirror, sin botón de activación. En el motor nativo
+se inicia el firmware seleccionado si no hay ninguno en ejecución;
+al cambiarlo, se vuelve a sincronizar. El botón ⓘ y el diagnóstico MIDI
+muestran el estado real y los bloques confirmados. El motor WebAssembly
+puede requerir el gesto de inicio del audio. El audio sigue en el teléfono: la pantalla física recibe
 píxeles, no ejecuta el sintetizador seleccionado. Cambiar de firmware
 emulado no escribe nunca la memoria del FM-1.
 
@@ -27,7 +47,7 @@ emulado no escribe nunca la memoria del FM-1.
   o 1 (RLE), 16x16 píxeles. La pantalla usa el orden de bytes de la LCD.
   El FM-1 confirma cada bloque con canal 16 CC103=seq; un único mensaje
   en vuelo, reintentos y actualización de las zonas modificadas.
-- Tras desconexión, inactividad o desactivación vuelve la interfaz Blackhole.
+- Tras desconexión, inactividad o pérdida del saludo de capacidad vuelve la interfaz Blackhole.
   No se exige instalar el firmware elegido del emulador.
 - El enlace real, su tasa de refresco y la compilación no certifican el
   dispositivo físico. Conserva el método de recuperación antes de instalar

@@ -72,8 +72,10 @@ jobs:
           mkdir -p .ota-tests
           javac -d .ota-tests \
             android/app/src/main/java/com/koolkatze/fm1offline/Fm1OtaProtocol.java \
-            tests/Fm1OtaProtocolTest.java
+            android/app/src/main/java/com/koolkatze/fm1offline/Fm1OtaTransfer.java \
+            tests/Fm1OtaProtocolTest.java tests/Fm1OtaTransferTest.java
           java -cp .ota-tests com.koolkatze.fm1offline.Fm1OtaProtocolTest
+          java -cp .ota-tests com.koolkatze.fm1offline.Fm1OtaTransferTest
 
       - name: Verify Workbench Remote CTL-1 patch against pinned upstream source
         run: |
@@ -209,6 +211,21 @@ jobs:
 
           This Android APK includes offline FM-1 firmware emulation, native
           Rust/AAudio synthesis and MIDI USB/BLE support.
+
+          In v0.2.17, USB LCD mirroring activates automatically after the
+          Blackhole Mirror capability handshake, with a connection watchdog,
+          reverse-port recovery, automatic native firmware start, and live
+          connection diagnostics under the info button. No mirror toggle is
+          required. This does not install firmware on the physical device.
+
+          In v0.2.17, physical USB updates service requests immediately,
+          allow the firmware's three 5-second retries, pace large SysEx
+          responses, preserve queued requests during identity probing and
+          diagnose re-enumeration read-only. For the published Blackhole
+          Mirror beta 4 packages, its capability announcement is required
+          in addition to the product ID (older versions also report 9100).
+          No blind automatic reflash; a loader may resume the same
+          already-confirmed package. Real hardware still requires testing.
 
           In v0.2.16, USB FM-1/Blackhole controllers auto-connect, native
           MIDI events no longer get silently dropped while reading the LCD,
