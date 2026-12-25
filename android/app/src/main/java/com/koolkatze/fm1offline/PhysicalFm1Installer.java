@@ -166,6 +166,8 @@ final class PhysicalFm1Installer {
         cleanupUpload();
     }
 
+    boolean isBusy() { synchronized (uploadLock) { return occupied; } }
+
     private void cleanupUpload() {
         synchronized (uploadLock) {
             if (stageOutput != null) {
@@ -181,6 +183,7 @@ final class PhysicalFm1Installer {
             writing = false;
             occupied = false;
         }
+        if (!closed) activity.resumeMidiAfterPhysicalInstall();
     }
 
     private void notifyPage(String kind, String message, int percent) {

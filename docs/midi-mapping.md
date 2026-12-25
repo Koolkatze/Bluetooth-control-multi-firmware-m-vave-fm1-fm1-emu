@@ -1,5 +1,42 @@
 # M-VAVE FM-1 físico ↔ Workbench: MIDI USB-C y BLE
 
+## Blackhole Remote Mirror (Workbench v0.2.16 / Blackhole beta 4)
+
+La ruta USB es ahora automática para un único FM-1 identificado por sus
+descriptores MIDI; si hay varios, usa el selector MIDI. El modo Automático
+reconoce el nombre Blackhole y mantiene el saludo CC102=42. Los controles
+de una versión Blackhole anterior siguen funcionando sin actualizar su
+firmware físico. La APK ya no descarta comandos de panel cuando la lectura
+LCD retiene momentáneamente el mutex nativo.
+
+Para ver **exactamente el LCD del firmware emulado en el FM-1 físico**,
+instala una vez **Blackhole Remote Mirror beta 4** (USB-only o Bluetooth+USB).
+Una vez conectado, inicia un firmware FM-1 en Workbench. En el menú MIDI
+puedes activar/desactivar «Duplicar LCD USB» y consultar los bloques
+confirmados. El audio sigue en el teléfono: la pantalla física recibe
+píxeles, no ejecuta el sintetizador seleccionado. Cambiar de firmware
+emulado no escribe nunca la memoria del FM-1.
+
+- USB únicamente para LCD, aunque ambas variantes permiten control USB.
+  La variante Bluetooth+USB conserva MIDI por BLE.
+- El saludo de capacidad USB CC104=43 en canal 16 es obligatorio; Blackhole
+  anterior no lo emite y no recibe datos de pantalla.
+- Datos SysEx no comerciales: `F0 7D 42 48 op seq ... F7` con 7 bits.
+  Operaciones 1 inicio, 2 fin, 3 keepalive, 4 bloque.
+  Bloque: índice 0..224 en dos bytes de 7 bits, modo 0 (RGB565 LE packed)
+  o 1 (RLE), 16x16 píxeles. La pantalla usa el orden de bytes de la LCD.
+  El FM-1 confirma cada bloque con canal 16 CC103=seq; un único mensaje
+  en vuelo, reintentos y actualización de las zonas modificadas.
+- Tras desconexión, inactividad o desactivación vuelve la interfaz Blackhole.
+  No se exige instalar el firmware elegido del emulador.
+- El enlace real, su tasa de refresco y la compilación no certifican el
+  dispositivo físico. Conserva el método de recuperación antes de instalar
+  el nuevo Blackhole. No es seguro flashear automáticamente.
+
+Las pruebas Java/C comparten vectores RGB565 reales: 225 bloques, RLE,
+datos crudos, confirmación, reintento, cambios parciales, límites de
+coordenadas y retorno al controlador tras caducar/desconectar.
+
 ## Instalar en el FM-1 físico cualquier firmware FM-1 seleccionado
 
 La APK Android incluye una acción separada **«Instalar firmware seleccionado
@@ -106,8 +143,8 @@ esas pulsaciones por MIDI.
   botones, encoders y potenciómetro por MIDI USB o BLE.
 - **Teléfono**: APK **FM-1 Workbench**, muestra la LCD del firmware
   emulado seleccionado (URBAN-1 u otro) y genera su audio.
-- **No es una duplicación de pantalla**: Workbench no captura la
-  LCD que está dibujando el FM-1 físico.
+- **Modo clásico**: Workbench no captura la LCD física. Con Blackhole
+  Mirror beta 4, la dirección inversa (LCD emulada → FM-1 físico) sí está disponible.
 - **Una sola instalación física inicial**: cambiar entre firmwares
   sintetizadores en la APK no implica reflashear el controlador.
 - **Instalación física opcional por USB:** ahora existe una acción
@@ -124,7 +161,8 @@ Workbench Remote **no es necesario**.
 El FM-1 físico ejecuta su firmware controlador (por ejemplo, **CTL-1**), y
 **la misma APK Workbench** ejecuta cualquiera de los firmwares FM-1 emulados
 (URBAN-1 incluido) con su pantalla y audio propios. El FM-1 real es controlador;
-**no se clona ni captura su LCD, ni se flashea al seleccionar un firmware en Workbench**.
+**no se captura su LCD ni se flashea al seleccionar un firmware en Workbench**.
+Con Blackhole Mirror se muestra el LCD del emulador en el dispositivo.
 
 El receptor `MidiPanelMapper.java` alimenta la matriz original del FM-1
 virtual: **27 teclas + 14 botones (IDs 0–40), 7 encoders, MASTER**.
@@ -278,7 +316,8 @@ que generarían activaciones duplicadas o incorrectas en Workbench.
 El sintetizador GM, los arpegios y las páginas locales de CTL-1 dejan
 de estar operativos mientras esta variante remota esté instalada; la
 pantalla del FM-1 físico no puede mostrar los parámetros del firmware
-del móvil porque la comunicación sigue siendo unidireccional.
+del móvil con Blackhole anterior a beta 4. La variante Mirror añade el
+canal USB de retorno descrito al inicio.
 
 El botón físico **PLAY** se corresponde con el único botón PLAY del panel
 emulado; pulsarlo de nuevo permite que el firmware emulado ejecute

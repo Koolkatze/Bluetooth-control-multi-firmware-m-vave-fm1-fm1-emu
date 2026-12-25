@@ -110,17 +110,28 @@ static void wb_remote_input(void)
      * USB/BLE connects (even when it connects after firmware boot). */
     if ((int32_t)(now - next_hello_ms) >= 0) {
         wb_remote_packet(0xbfu, 102u, 42u);
+        if (plat_usb_midi_connected())
+            plat_midi_send(pkt3(0xbfu, 104u, 43u), TO_USB);
         /* MIDI handshake only. Do not cover the keyboard/status with a
          * splash-style message on every hello or Bluetooth reconnect. */
         next_hello_ms = now + 1500u;
         /* Resend held key/button STATE after reconnection. The receiver
          * suppresses duplicate state changes; no retriggered note-ons. */
+        /* Full USB snapshot repairs dropped releases, without flooding BLE.
+         * The hardware USB queue has 64 slots; leave room for fresh input. */
+        if (plat_midi_out_room(TO_USB) >= NKEYS + NB + 4u) {
+            for (i = 0; i < NKEYS; ++i)
+                plat_midi_send(pkt3((keys & (1u << i)) ? 0x9fu : 0x8fu,
+                    i + 48u, (keys & (1u << i)) ? proj.vel : 0u), TO_USB);
+            for (i = 0; i < NB; ++i)
+                plat_midi_send(pkt3(0xbfu, 80u + ((i + 2u) % NB),
+                    (buttons & (1u << i)) ? 127u : 0u), TO_USB);
+        }
         for (i = 0; i < NKEYS; ++i)
-            if (keys & (1u << i))
-                wb_remote_note(i, 1, (int)proj.vel);
+            if (keys & (1u << i)) wb_remote_note(i, 1, (int)proj.vel);
         for (i = 0; i < NB; ++i)
-            if (buttons & (1u << i))
-                wb_remote_button(i, 1);
+            if (buttons & (1u << i)) wb_remote_button(i, 1);
+        master_previous = -1;
     }
 
     held_keys = keys;
@@ -162,7 +173,7 @@ static void wb_remote_input(void)
     }
 }
 """
-    swap(anchor, anchor + "\n" + helpers + '\n#include "blackhole_remote_display.inc"\n')
+    swap(anchor, anchor + "\n" + helpers + '\n#include "blackhole_remote_display.inc"\n#include "blackhole_mirror.inc"\n')
 
     # This is a DEDICATED controller mode. The original CTL-1 input loop
     # generates its own Start/Stop, sustain, CC, program changes and notes.
@@ -187,7 +198,9 @@ static void wb_remote_input(void)
         "#if WB_REMOTE_ONLY\n"
         "    input();\n"
         "    dev_scan();\n"
-        "    if (bh_intro_step())\n"
+        "    if (bh_mirror_visible())\n"
+        "        bh_remote_leds();\n"
+        "    else if (bh_intro_step())\n"
         "        bh_remote_leds(); /* MIDI and key LEDs work during splash */\n"
         "    else\n"
         "        bh_remote_frame();\n"
@@ -240,7 +253,7 @@ def blackhole_extensions(root: Path) -> dict[Path, str]:
         root / "app" / "app.h": [
             ('#define APP_NAME "CTL-1"', '#define APP_NAME "BLACKHOLE REMOTE"'),
             ('#define APP_TAGLINE "A MIDI controller for the FM-1"',
-             '#define APP_TAGLINE "MIDI controller"'),
+             '#define APP_TAGLINE "MIDI controller"\n#define APP_SYSEX\nint app_sysex(const uint8_t *p, uint32_t n);'),
             ('#define APP_BLE_AT_BOOT (!proj.ble_off)',
              '#define APP_BLE_AT_BOOT 1 /* Blackhole Remote advertises at every boot */'),
         ],
@@ -346,6 +359,7 @@ def blackhole_extensions(root: Path) -> dict[Path, str]:
     if not graphics.is_file():
         raise ValueError(f"Missing square Blackhole Remote renderer: {graphics}")
     changes[root / "app" / "blackhole_remote_display.inc"] = graphics.read_text(encoding="utf-8")
+    changes[root / "app" / "blackhole_mirror.inc"] = Path(__file__).with_name("blackhole_mirror.inc").read_text(encoding="utf-8")
     if "bh_remote_keyboard" not in changes[root / "app" / "blackhole_remote_display.inc"]:
         raise ValueError("The responsive 27-key renderer was not provided")
     return changes

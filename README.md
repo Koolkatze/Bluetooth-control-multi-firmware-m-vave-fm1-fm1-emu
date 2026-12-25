@@ -1,5 +1,11 @@
 # FM-1 Mobile Companion — multifirmware, pantalla ampliada y síntesis desde el móvil
 
+**USB Blackhole Mirror (experimental):** Workbench 0.2.16 auto-connects a
+single identified USB FM-1 and sends the emulated 240×240 LCD back to a
+physical FM-1 running Blackhole Remote Mirror beta 4. Install that controller
+firmware once; switching emulated firmwares does not flash the hardware.
+See [setup and protocol](docs/midi-mapping.md#blackhole-remote-mirror-workbench-v0216--blackhole-beta-4).
+
 ## ⬇ Descargas principales
 
 **Tres descargas diferentes** para el ecosistema FM-1; la APK se instala en Android y los archivos `.fwsc` son firmwares para FM-1.

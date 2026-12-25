@@ -19,6 +19,7 @@ public final class MidiPanelMapper {
         void midi(byte[] message);
         /** kind 0=key (id 0..40), 1=encoder (hardware id 0..6), 2=MASTER (0..1023). */
         void panel(int kind, int id, int value);
+        default void remoteSignal(int cc, int value) {}
     }
 
     private Mode mode = Mode.MIDI_ONLY;
@@ -35,6 +36,7 @@ public final class MidiPanelMapper {
     private boolean inSysex = false;
     private final int[] previousCc = new int[128];
     private int previousProgram = -1;
+    private int lastMaster = -1;
     private final boolean[] pressed = new boolean[41];
 
     public MidiPanelMapper() { reset(); }
@@ -54,6 +56,7 @@ public final class MidiPanelMapper {
         inSysex = false;
         Arrays.fill(previousCc, -1);
         previousProgram = -1;
+        lastMaster = -1;
         Arrays.fill(pressed, false);
     }
 
@@ -66,6 +69,12 @@ public final class MidiPanelMapper {
                 sink.panel(0, id, 0);
             }
         }
+    }
+
+    /** Reapply held physical controls after a new emulated firmware boots. */
+    public synchronized void replay(Sink sink) {
+        for (int i = 0; i < pressed.length; i++) if (pressed[i]) sink.panel(0, i, 1);
+        if (lastMaster >= 0) sink.panel(2, 0, lastMaster);
     }
 
     private void key(Sink sink, int id, int value) {
@@ -151,6 +160,10 @@ public final class MidiPanelMapper {
         }
 
         if (mode == Mode.REMOTE && channel == 16) {
+            if (kind == 0xb0 && (d1 == 103 || d1 == 104)) {
+                sink.remoteSignal(d1, d2);
+                return;
+            }
             if ((kind == 0x80 || kind == 0x90) && d1 >= 48 && d1 <= 74) {
                 key(sink, 14 + d1 - 48, (kind == 0x90 && d2 > 0) ? 1 : 0);
                 return;
@@ -166,7 +179,8 @@ public final class MidiPanelMapper {
                 return;
             }
             if (kind == 0xb0 && d1 == 101) {
-                sink.panel(2, 0, (d2 * 1023 + 63) / 127);
+                lastMaster = (d2 * 1023 + 63) / 127;
+                sink.panel(2, 0, lastMaster);
                 return;
             }
         }

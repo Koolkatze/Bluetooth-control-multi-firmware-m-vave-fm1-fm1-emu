@@ -827,6 +827,7 @@ stage.addEventListener("drop", (e) => {
 // still runs at full rate in AudioWorklet; only the *visual* rendering is capped.
 let previousPaintAt = -Infinity;
 let panelCache = null, panelBytes = null, panelWasmBuffer = null, panelPointer = -1;
+let lastMirrorWasmAt = -1000;
 function draw(timestamp) {
   if (nativeWindow.FM1Android && Number.isFinite(timestamp)) {
     const interval = SCREEN_ONLY ? 45 : 34; // LCD ~22 fps, panel ~29 fps
@@ -851,6 +852,14 @@ function draw(timestamp) {
     }
     new Float32Array(mem(), ui.panel_leds(), 41).set(frame.leds);
     if (frame.pads) for (let p = 0; p < 16; p++) ui.panel_set(5, p, frame.pads[p]);
+  }
+  // WASM fallback: keep the current frame alive even when it is unchanged.
+  if (!USE_NATIVE_SYNTH && board === 0 && screenFrame && !booting
+      && performance.now() - lastMirrorWasmAt >= 150
+      && nativeWindow.FM1Android?.mirrorAvailable?.()) {
+    lastMirrorWasmAt = performance.now();
+    nativeWindow.FM1Android.wasmMirrorFrame(encodeNativeFirmware(
+      new Uint8Array(screenFrame.buffer, screenFrame.byteOffset, screenFrame.byteLength)));
   }
   for (let i = 0; i < 64; i++) ui.panel_set(0, i, down[i]);
   for (let i = 0; i < 8; i++) ui.panel_set(1, i, encClicks[i]);
@@ -1375,7 +1384,7 @@ function startNativeLCDPoll() {
   nativePoll = setInterval(() => {
     if (!nativeRunning) return;
     try {
-      const raw = native.nativeLcd();
+      const raw = native.nativeLcdForBoard ? native.nativeLcdForBoard(board === 0) : native.nativeLcd();
       if (!raw) return;
       const binary = atob(raw);
       if (binary.length !== 240 * 240 * 2) return;
@@ -1489,6 +1498,7 @@ function boot(options = {}) {
     let got;
     try {
       got = await packageOf(f);
+      nativeWindow.FM1Android?.nativeMirrorReset?.();
       if (USE_NATIVE_SYNTH) {
         if (seq !== bootSeq) return false;
         const hash = await packageHash(got.bytes);

@@ -309,7 +309,9 @@ mod android {
             4 => Cmd::Velocity(value.max(1) as u32),
             _ => return,
         };
-        if let Ok(state) = state().try_lock() {
+        // A display/stats read must never silently discard a key-up or encoder event.
+        // This is a MIDI/UI caller, not the real-time AAudio callback.
+        if let Ok(state) = state().lock() {
             if let Some(active) = state.as_ref() { let _ = active.commands.send(cmd); }
         }
     }
@@ -322,7 +324,7 @@ mod android {
             if bytes.is_empty() || bytes.len() > 3 { return; }
             let mut msg = [0u8; 3];
             msg[..bytes.len()].copy_from_slice(&bytes);
-            if let Ok(state) = state().try_lock() {
+            if let Ok(state) = state().lock() {
                 if let Some(active) = state.as_ref() {
                     let _ = active.commands.send(Cmd::Midi(msg, bytes.len() as u8));
                 }
@@ -334,15 +336,12 @@ mod android {
     pub extern "system" fn Java_com_koolkatze_fm1offline_NativeSynth_lcd(
         env: JNIEnv, _: JClass,
     ) -> jbyteArray {
-        let mut packed = vec![0u8; 240 * 240 * 2];
+        let mut packed = Vec::new();
         if let Ok(state) = state().try_lock() {
             if let Some(active) = state.as_ref() {
                 if let Ok(lcd) = active.shared.lcd.try_lock() {
-                    for (i, &pixel) in lcd.iter().enumerate() {
-                        let pair = pixel.to_le_bytes();
-                        packed[2 * i] = pair[0];
-                        packed[2 * i + 1] = pair[1];
-                    }
+                    packed.reserve(240 * 240 * 2);
+                    for &pixel in lcd.iter() { packed.extend_from_slice(&pixel.to_le_bytes()); }
                 }
             }
         }

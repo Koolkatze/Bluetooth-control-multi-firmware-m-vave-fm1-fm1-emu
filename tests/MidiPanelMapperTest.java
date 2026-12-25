@@ -16,6 +16,7 @@ public final class MidiPanelMapperTest {
         @Override public void panel(int kind, int id, int value) {
             output.add("P:" + kind + ":" + id + ":" + value);
         }
+        @Override public void remoteSignal(int cc, int value) { output.add("R:"+cc+":"+value); }
         void expect(String... expected) {
             if (!output.equals(Arrays.asList(expected)))
                 throw new AssertionError("expected " + Arrays.toString(expected) + ", got " + output);
@@ -135,6 +136,14 @@ public final class MidiPanelMapperTest {
         e.expect();
         if (map.getMode() != MidiPanelMapper.Mode.CTL1)
             throw new AssertionError("Explicit CTL-1 mode was overwritten");
+        map.setMode(MidiPanelMapper.Mode.REMOTE);
+        map.accept(new byte[]{(byte)0xbf,104,43,(byte)0xbf,103,7},e);
+        e.expect("R:104:43","R:103:7");
+        map.accept(new byte[]{(byte)0x9f,48,100,(byte)0xbf,101,127},e);
+        e.expect("P:0:14:1","P:2:0:1023");
+        map.replay(e); e.expect("P:0:14:1","P:2:0:1023");
+        map.accept(new byte[]{(byte)0x8f,48,0,(byte)0x8f,48,0},e);
+        e.expect("P:0:14:0");
         System.out.println("MIDI panel mapper: all assertions passed");
     }
 }

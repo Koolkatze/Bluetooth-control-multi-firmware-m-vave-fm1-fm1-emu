@@ -59,8 +59,13 @@ jobs:
           mkdir -p .midi-tests
           javac -d .midi-tests \
             android/app/src/main/java/com/koolkatze/fm1offline/MidiPanelMapper.java \
-            tests/MidiPanelMapperTest.java
+            tests/MidiPanelMapperTest.java \
+            android/app/src/main/java/com/koolkatze/fm1offline/BlackholeMirror.java \
+            tests/BlackholeMirrorTest.java
           java -cp .midi-tests com.koolkatze.fm1offline.MidiPanelMapperTest
+          java -cp .midi-tests com.koolkatze.fm1offline.BlackholeMirrorTest /tmp/mirror-vectors.bin
+          cc -std=c99 -Wall -Wextra -Werror tests/blackhole_mirror_test.c -o /tmp/mirror-test
+          /tmp/mirror-test /tmp/mirror-vectors.bin
 
       - name: Test physical FM-1 firmware install protocol and risk guardrails
         run: |
@@ -204,6 +209,14 @@ jobs:
 
           This Android APK includes offline FM-1 firmware emulation, native
           Rust/AAudio synthesis and MIDI USB/BLE support.
+
+          In v0.2.16, USB FM-1/Blackhole controllers auto-connect, native
+          MIDI events no longer get silently dropped while reading the LCD,
+          and the USB display mirror negotiates capability and transfers only
+          changed RGB565 tiles. For mirroring install Blackhole Remote beta 4
+          ONCE on the physical FM-1; no flashing when switching emulated
+          firmwares. USB display mirroring is experimental and untested on
+          physical hardware. Legacy Blackhole still controls the emulator.
 
           In v0.2.15, the catalog lists 732 public/community and local entries.
           A package-specific native boot/audio compatibility sweep is recorded

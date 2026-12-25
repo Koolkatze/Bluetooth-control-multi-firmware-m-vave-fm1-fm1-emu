@@ -20,6 +20,7 @@ import android.media.AudioDeviceCallback;
 import android.media.midi.MidiDevice;
 import android.media.midi.MidiDeviceInfo;
 import android.media.midi.MidiOutputPort;
+import android.media.midi.MidiInputPort;
 import android.media.midi.MidiManager;
 import android.media.midi.MidiReceiver;
 import android.net.Uri;
@@ -65,6 +66,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import android.os.SystemClock;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -91,6 +95,12 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private MidiManager midiManager;
     private MidiDevice midiDevice;
+    private boolean openingMidi, autoMidiSuppressed;
+    private volatile MidiInputPort mirrorPort;
+    private final BlackholeMirror mirror = new BlackholeMirror();
+    private final ScheduledExecutorService mirrorWorker = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "FM1-USB-LCD"); t.setDaemon(true); return t;
+    });
     private MidiManager.DeviceCallback midiDeviceCallback;
     private volatile int midiConnectionGeneration = 0;
     private final List<MidiOutputPort> outputPorts = new ArrayList<>();
@@ -114,6 +124,11 @@ public final class MainActivity extends Activity {
     };
     private final MidiPanelMapper.Sink midiSink = new MidiPanelMapper.Sink() {
         @Override public void midi(byte[] bytes) { deliverPerformanceMidi(bytes); }
+        @Override public void remoteSignal(int cc, int value) {
+            if (mirrorPort == null) return;
+            if (cc == BlackholeMirror.CAPABILITY_CC && value == BlackholeMirror.CAPABILITY_VALUE) mirror.capability();
+            else if (cc == BlackholeMirror.ACK_CC) mirror.ack(value);
+        }
         @Override public void panel(int kind, int id, int value) {
             mappedPanelEvents.incrementAndGet();
             String control = kind == 0 && id >= 0 && id < MIDI_PANEL_BUTTONS.length
@@ -189,6 +204,16 @@ public final class MainActivity extends Activity {
         }
         midiManager = (MidiManager) getSystemService(MIDI_SERVICE);
         registerMidiDisconnectMonitor();
+        mirrorWorker.scheduleWithFixedDelay(() -> {
+            MidiInputPort port = mirrorPort;
+            if (port == null) return;
+            try {
+                byte[] bytes = mirror.tick(SystemClock.elapsedRealtime());
+                if (bytes != null && mirrorPort == port) port.send(bytes, 0, bytes.length);
+            }
+            catch (Exception e) { Log.w(TAG, "USB LCD transfer", e); }
+        }, 20, 6, TimeUnit.MILLISECONDS);
+        ui.postDelayed(this::autoConnectUsbFm1, 900);
         outputAudioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         registerOutputDeviceMonitor();
         Log.i(TAG, "Rust AAudio native library loaded: " + NativeSynth.AVAILABLE);
@@ -496,6 +521,8 @@ public final class MainActivity extends Activity {
         closeMidi();
     }
 
+    void resumeMidiAfterPhysicalInstall() { ui.postDelayed(this::autoConnectUsbFm1, 800); }
+
     private void showSoundDiagnostics() {
         StringBuilder details = new StringBuilder();
         details.append(liveStatus != null ? liveStatus.getText() : "Sin datos")
@@ -605,6 +632,9 @@ public final class MainActivity extends Activity {
     private void registerMidiDisconnectMonitor() {
         if (midiManager == null) return;
         midiDeviceCallback = new MidiManager.DeviceCallback() {
+            @Override public void onDeviceAdded(MidiDeviceInfo info) {
+                if (isFm1Usb(info)) { autoMidiSuppressed = false; ui.postDelayed(MainActivity.this::autoConnectUsbFm1, 250); }
+            }
             @Override
             public void onDeviceRemoved(MidiDeviceInfo info) {
                 if (info == null || midiDevice == null) return;
@@ -613,6 +643,7 @@ public final class MainActivity extends Activity {
                 closeMidi();
                 // No firmware reboot, no sound stream close, no reset.
                 updateStatus("MIDI desconectado; firmware y audio siguen activos.");
+                ui.postDelayed(MainActivity.this::autoConnectUsbFm1, 350);
             }
         };
         midiManager.registerDeviceCallback(midiDeviceCallback, ui);
@@ -805,11 +836,14 @@ public final class MainActivity extends Activity {
             if (!NativeSynth.AVAILABLE) return "ERROR:Biblioteca AAudio no disponible";
             if (base64 == null || base64.length() > 24000000) return "ERROR:Firmware demasiado grande";
             try {
+                mirror.clearFrame();
+                nativeActive = false;
                 byte[] packageBytes = Base64.decode(base64, Base64.DEFAULT);
                 String result = NativeSynth.boot(packageBytes, clockMhz, fingerprint,
                         getFilesDir().getAbsolutePath());
                 nativeActive = result != null && result.startsWith("OK:");
                 if (nativeActive) {
+                    midiPanelMapper.replay(midiSink);
                     lastAudioCallbackCount = -1L;
                     stoppedAudioChecks = 0;
                     audioRecoveryFailures = 0;
@@ -832,15 +866,33 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String nativeLcd() {
+        public String nativeLcd() { return nativeLcdForBoard(true); }
+
+        @JavascriptInterface
+        public String nativeLcdForBoard(boolean fm1) {
             if (!nativeActive || !NativeSynth.AVAILABLE) return "";
             try {
                 byte[] pixels = NativeSynth.lcd();
-                return pixels == null ? "" : Base64.encodeToString(pixels, Base64.NO_WRAP);
+                if (pixels == null || pixels.length != BlackholeMirror.FRAME_BYTES) return "";
+                if (fm1 && mirrorPort != null && mirror.capable()) mirror.frame(pixels, SystemClock.elapsedRealtime());
+                return Base64.encodeToString(pixels, Base64.NO_WRAP);
             } catch (Throwable error) {
                 return "";
             }
         }
+
+        @JavascriptInterface
+        public void wasmMirrorFrame(String encoded) {
+            if (mirrorPort == null || !mirror.capable() || encoded == null || encoded.length() != 153600) return;
+            try { mirror.frame(Base64.decode(encoded, Base64.DEFAULT), SystemClock.elapsedRealtime()); }
+            catch (IllegalArgumentException ignored) {}
+        }
+
+        @JavascriptInterface
+        public boolean mirrorAvailable() { return mirrorPort != null && mirror.capable(); }
+
+        @JavascriptInterface
+        public void nativeMirrorReset() { mirror.clearFrame(); }
 
         @JavascriptInterface
         public String nativeStats() {
@@ -871,6 +923,7 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void stopNative() {
+            mirror.clearFrame();
             ui.removeCallbacks(reopenAudioRoute);
             if (NativeSynth.AVAILABLE) NativeSynth.stop();
             nativeActive = false;
@@ -966,6 +1019,41 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private static String midiName(MidiDeviceInfo info) {
+        StringBuilder name = new StringBuilder();
+        for (String prop : new String[]{MidiDeviceInfo.PROPERTY_NAME,
+                MidiDeviceInfo.PROPERTY_MANUFACTURER, MidiDeviceInfo.PROPERTY_PRODUCT}) {
+            String value = info.getProperties().getString(prop);
+            if (value != null && !value.isEmpty() && name.indexOf(value) < 0) name.append(value).append(' ');
+        }
+        try {
+            Object usb = info.getProperties().get(MidiDeviceInfo.PROPERTY_USB_DEVICE);
+            if (usb instanceof android.hardware.usb.UsbDevice) {
+                android.hardware.usb.UsbDevice device = (android.hardware.usb.UsbDevice) usb;
+                for (String value : new String[]{device.getManufacturerName(), device.getProductName()})
+                    if (value != null && !value.isEmpty() && name.indexOf(value) < 0) name.append(value).append(' ');
+            }
+        } catch (RuntimeException ignored) {}
+        return name.length() == 0 ? "MIDI #" + info.getId() : name.toString().trim();
+    }
+
+    private static boolean isFm1Usb(MidiDeviceInfo info) {
+        if (info == null || info.getType() != MidiDeviceInfo.TYPE_USB || info.getOutputPortCount() == 0) return false;
+        String name = midiName(info).toLowerCase(java.util.Locale.ROOT);
+        return name.contains("blackhole") || name.contains("fm-1") || name.contains("fm1") || name.contains("ctl-1");
+    }
+
+    private void autoConnectUsbFm1() {
+        if (shuttingDown || midiManager == null || midiDevice != null || openingMidi || scanning || autoMidiSuppressed
+            || (physicalFirmwareInstaller != null && physicalFirmwareInstaller.isBusy())) return;
+        MidiDeviceInfo found = null;
+        for (MidiDeviceInfo info : midiManager.getDevices()) if (isFm1Usb(info)) {
+            if (found != null) return; // never choose between two physical controllers
+            found = info;
+        }
+        if (found != null) openMidiDevice(found);
+    }
+
     private void showMidiPicker() {
         if (midiManager == null) {
             show("Este Android no dispone del servicio MIDI");
@@ -988,6 +1076,8 @@ public final class MainActivity extends Activity {
         labels.add("Ver botones y knobs mapeados");
         int diagnosticIndex = labels.size();
         labels.add("Diagnóstico: recepción MIDI y conexión");
+        int mirrorIndex = labels.size();
+        labels.add("Duplicar LCD USB: " + mirror.status());
         int disconnectIndex = labels.size();
         labels.add("Desconectar MIDI");
         labels.add("Audio externo: selecciona salida en Android");
@@ -999,11 +1089,21 @@ public final class MainActivity extends Activity {
                     else if (item == mappingIndex) showMidiModePicker();
                     else if (item == tableIndex) showMidiMappingTable();
                     else if (item == diagnosticIndex) showMidiDiagnostics();
-                    else if (item == disconnectIndex) closeMidi();
+                    else if (item == mirrorIndex) showMirrorPicker();
+                    else if (item == disconnectIndex) { autoMidiSuppressed = true; closeMidi(); }
                     else show("Empareja el altavoz Bluetooth o conecta un DAC USB-C desde Android.");
                 })
                 .setNegativeButton("Cerrar", null)
                 .show();
+    }
+
+    private void showMirrorPicker() {
+        new AlertDialog.Builder(this).setTitle("Pantalla física FM-1 · USB")
+            .setMessage(mirror.status() + "\n\nRequiere Blackhole Remote Mirror (beta 4 o posterior). "
+                + "No se instala ni cambia firmware al mostrar el LCD. El móvil sigue generando el audio.")
+            .setPositiveButton("Activar", (d, w) -> { mirror.setEnabled(true); })
+            .setNeutralButton("Desactivar", (d, w) -> { mirror.setEnabled(false); })
+            .setNegativeButton("Cerrar", null).show();
     }
 
     private void showMidiModePicker() {
@@ -1026,6 +1126,7 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     getPreferences(MODE_PRIVATE).edit().putString(MIDI_MODE_PREF, ids[which]).apply();
+                    mirror.reset();
                     midiPanelMapper.releaseKeys(midiSink);
                     midiPanelMapper.setMode(modeForName(ids[which], midiRouteLabel),
                             "auto".equals(ids[which]));
@@ -1040,6 +1141,7 @@ public final class MainActivity extends Activity {
         if ("ctl1".equals(chosen)) return MidiPanelMapper.Mode.CTL1;
         if ("auto".equals(chosen) && device != null) {
             String lower = device.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("blackhole")) return MidiPanelMapper.Mode.REMOTE;
             if (lower.contains("fm-1") || lower.contains("ctl-1")
                     || lower.contains("m-vave")) return MidiPanelMapper.Mode.CTL1;
         }
@@ -1054,7 +1156,7 @@ public final class MainActivity extends Activity {
                         + "Workbench en el móvil. Sin ese firmware físico, "
                         + "SELECT, ALGORITHM y muchos botones NO funcionarán 1:1.\n\n"
                         + "Móvil: pantalla y audio del firmware emulado; "
-                        + "FM-1: controles físicos vía USB/BLE; NO se duplica la LCD real.\n\n"
+                        + "FM-1: controles físicos vía USB/BLE; Blackhole Mirror duplica por USB el LCD del emulador.\n\n"
                         + "Blackhole Remote (protocolo Workbench Remote v1):\n"
                         + "SELECT → SELECT (encoder 0)\n"
                         + "PRESETS → PRESETS (encoder 6)\n"
@@ -1081,6 +1183,8 @@ public final class MainActivity extends Activity {
                 + "\nEstado: " + (midiDevice == null ? "sin sesión MIDI" : "sesión abierta")
                 + "\nMensajes MIDI recibidos: " + midiReceived.get()
                 + "\nBytes recibidos: " + midiReceivedBytes.get()
+                + "\nLCD USB: " + mirror.status()
+                + "\nPuerto hacia FM-1: " + (mirrorPort == null ? "cerrado" : "abierto")
                 + "\nModo de mapeo: " + midiPanelMapper.getMode()
                 + "\nAcciones de panel: " + mappedPanelEvents.get()
                 + "\nÚltimo control del panel: " + lastMappedPanelEvent
@@ -1094,7 +1198,10 @@ public final class MainActivity extends Activity {
 
     private void openMidiDevice(MidiDeviceInfo info) {
         if (midiManager == null) return;
+        if (physicalFirmwareInstaller != null && physicalFirmwareInstaller.isBusy()) return;
         closeMidi(); // invalidate previous callbacks BEFORE opening a new port
+        autoMidiSuppressed = false;
+        openingMidi = true;
         final int request = midiConnectionGeneration;
         midiRouteLabel = "Abriendo dispositivo USB/MIDI #" + info.getId();
         midiManager.openDevice(info, device -> {
@@ -1102,14 +1209,13 @@ public final class MainActivity extends Activity {
                 if (device != null) try { device.close(); } catch (IOException ignored) {}
                 return; // outdated response from a previous connection
             }
+            openingMidi = false;
             if (device == null) {
                 midiRouteLabel = "Error abriendo USB/MIDI #" + info.getId();
                 show("No se pudo abrir el dispositivo MIDI");
                 return;
             }
-            String deviceName = info.getProperties().getString(MidiDeviceInfo.PROPERTY_NAME);
-            connectMidi(device, deviceName == null || deviceName.isEmpty()
-                    ? "USB/MIDI #" + info.getId() : deviceName + " • USB");
+            connectMidi(device, midiName(info) + " • USB");
         }, ui);
     }
 
@@ -1123,6 +1229,13 @@ public final class MainActivity extends Activity {
         midiPanelMapper.setMode(modeForName(mappingPreference, name),
                 "auto".equals(mappingPreference));
         final int generation = midiConnectionGeneration;
+        // The LCD needs the opposite direction: Android -> physical USB device.
+        if (device.getInfo().getType() == MidiDeviceInfo.TYPE_USB) {
+            for (int i = 0; i < device.getInfo().getInputPortCount(); i++) {
+                mirrorPort = device.openInputPort(i);
+                if (mirrorPort != null) break;
+            }
+        }
         int connected = 0;
         for (int i = 0; i < device.getInfo().getOutputPortCount(); i++) {
             MidiOutputPort port = device.openOutputPort(i);
@@ -1139,9 +1252,11 @@ public final class MainActivity extends Activity {
                     midiLastStatus = copy[0] & 255;
                     if (nativeActive && NativeSynth.AVAILABLE) {
                         // Native MIDI should never queue behind JavaScript/UI painting.
-                        deliverMidi(copy);
+                        synchronized (midiPanelMapper) {
+                            if (generation == midiConnectionGeneration) deliverMidi(copy);
+                        }
                     } else {
-                        ui.post(() -> deliverMidi(copy));
+                        ui.post(() -> { if (generation == midiConnectionGeneration) deliverMidi(copy); });
                     }
                 }
             });
@@ -1192,11 +1307,19 @@ public final class MainActivity extends Activity {
 
     private void closeMidi() {
         // Prevent stuck notes if a USB cable or BLE link drops mid-keypress.
-        midiPanelMapper.releaseKeys(midiSink);
-        midiPanelMapper.reset();
+        // Invalidate queued callbacks before releasing held keys.
+        midiConnectionGeneration++;
+        synchronized (midiPanelMapper) {
+            midiPanelMapper.releaseKeys(midiSink);
+            midiPanelMapper.reset();
+        }
         // Delayed Android BLE callbacks from the previous connection must
         // not reach the emulated UART after a disconnect/reconnect.
-        midiConnectionGeneration++;
+        openingMidi = false;
+        MidiInputPort mirrorOut = mirrorPort;
+        mirrorPort = null;
+        if (mirrorOut != null) try { mirrorOut.close(); } catch (IOException ignored) {}
+        mirror.reset();
         for (MidiOutputPort port : outputPorts) {
             try { port.close(); } catch (IOException ignored) {}
         }
@@ -1338,6 +1461,7 @@ public final class MainActivity extends Activity {
         nativeActive = false;
         stopBleScan();
         closeMidi();
+        mirrorWorker.shutdownNow();
         if (midiManager != null && midiDeviceCallback != null)
             midiManager.unregisterDeviceCallback(midiDeviceCallback);
         if (fileCallback != null) {
