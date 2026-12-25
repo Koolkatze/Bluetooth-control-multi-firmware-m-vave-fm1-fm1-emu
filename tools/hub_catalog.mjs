@@ -13,6 +13,28 @@ import { readFileSync, writeFileSync } from "node:fs";
 const HUB = "https://thefirmwarehub.com/";
 const OUT = new URL("../web/firmwares.json", import.meta.url);
 const OWN = new URL("../web/firmwares-own.json", import.meta.url);
+const REPORT = new URL("../docs/firmware-compatibility.json", import.meta.url);
+let report = {entries: []};
+try { report = JSON.parse(readFileSync(REPORT)); } catch (e) { if (e.code !== "ENOENT") throw e; }
+const probes = new Map(report.entries.map(e => [e.id, e]));
+// Only use a verified author-hosted replacement for the exact mirror build.
+const FALLBACKS = { frost1: { version: "0.6-beta", sha256: "d4efc1ad024d1f82dcf27615b532fc952bb563652410515a415d3410473df2a0",
+  package: "https://github.com/DoctorHobel/frost-1/releases/download/v0.6-beta/FROST-1-0.6-beta.fwsc" } };
+function packageFor(h) {
+  const fallback = FALLBACKS[h.id];
+  return fallback && fallback.version === String(h.version) && fallback.sha256 === h.sha256 ?
+    fallback.package : new URL(h.pkg, HUB).href;
+}
+function compatibility(f, hubSha) {
+  const e = probes.get(f.id);
+  if (!e || e.version !== f.version) return {};
+  if (hubSha && e.sha256 !== hubSha) return {};
+  if (!hubSha && e.packageUrl !== (f.package || f.installer || null)) return {};
+  const c = {version: e.version, status: e.status};
+  if (e.sha256) c.sha256 = e.sha256;
+  if (e.clockMHz) c.clockMHz = e.clockMHz;
+  return {compatibility: c};
+}
 // our ids where the Hub's differ (the page takes either in ?fw=; see ourId for the rest)
 const OURS = { salt: "felucca-salt", floyd: "sloop-floyd", sloopbanks: "sloop-banks" };
 // Retain every listed Hub firmware. A no-package entry is link-only, not hidden.
@@ -70,7 +92,7 @@ for (const h of hub.firmwares) {
     new URL(h.pkg, HUB).protocol === "https:";
   /* Some Hub records are link-only, or their author's package is not
    * mirrored. Show them without implying that our emulator can run them. */
-  firmwares.push({
+  const entry = {
     id,
     name: h.name,
     version: String(h.version ?? ""),
@@ -78,18 +100,19 @@ for (const h of hub.firmwares) {
     license: knownLicence(h, o),
     about: o.about || h.what || "See the firmware's Hub listing for details.",
     repo: o.repo || (h.repo ? `https://github.com/${h.repo}` : h.site || HUB),
-    ...(packaged ? { package: new URL(h.pkg, HUB).href } :
+    ...(packaged ? { package: packageFor(h) } :
       { byo: true, unavailable: "Link-only on Firmware Hub; no .fwsc available to emulate" }),
     ...(o.installer ? { installer: o.installer } : {}),
     hub: h.id,
-  });
+  };
+  firmwares.push({...entry, ...compatibility(entry, h.sha256)});
 }
 // our own list, after the Hub's (an id the Hub lists too: the Hub's entry above, our texts)
 // (a "hub" on one: the Hub's id it was listed under, gone from the Hub now: no card to link)
 for (const f of own) {
   if (!listed.has(f.id)) {
     const { hub: _, ...rest } = f;
-    firmwares.push(rest);
+    firmwares.push({...rest, ...compatibility(rest)});
   }
 }
 const rank = (f) => (FIRST.includes(f.id) ? FIRST.indexOf(f.id) : FIRST.length);

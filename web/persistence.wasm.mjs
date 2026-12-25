@@ -1,4 +1,4 @@
-// Actual WASM round trip, with a local .fwsc or the same Felucca fetch used by smoke.mjs.
+// Actual WASM round trip, with a local .fwsc or the same default-firmware fetch used by smoke.mjs.
 // node web/persistence.wasm.mjs [web/dist] [firmware.fwsc]
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ const { jitImports } = await import(new URL('jit.js', dir));
 const { changedSectors, packSectors, exportSave, importSave, packageHash } = await import(new URL('persistence.js', dir));
 const cat = JSON.parse(readFileSync(new URL('firmwares.json', dir)));
 const bytes = process.argv[3] ? new Uint8Array(readFileSync(process.argv[3]))
-  : (await fetchPackage(cat.firmwares.find(f => f.id === 'felucca'))).bytes;
+  : (await fetchPackage(cat.firmwares.find(f => f.id === cat.default))).bytes;
 const module = await WebAssembly.compile(readFileSync(new URL('fm1_web.wasm', dir)));
 async function boot(sectors = []) {
   let x;

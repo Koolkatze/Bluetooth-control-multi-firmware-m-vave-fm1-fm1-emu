@@ -525,6 +525,10 @@ from [FM1 Editor](https://fm1-editor.com/firmware/), URBAN-1, and M-VAVE's offic
 V15 recovery image / V16 manual import. Public release availability is not a
 claim that each firmware runs correctly on this emulator; external releases without
 verified downloadable packages are clearly marked as source-link-only.
+The [25 Dec compatibility sweep](docs/firmware-compatibility.md) tested all 594 available
+packages: 339 had non-silent PCM, 243 had display output without confirmed audio,
+1 had silent PCM, 7 need manual verification, and 4 had decode failures. The new
+default is the audio-tested Felucca Salt; URBAN-1 is preserved.
 `node tools/hub_catalog.mjs` refreshes Hub versions; additional sources and local
 firmwares are in `web/firmwares-own.json`. Name links select the firmware in the
 Workbench; press Start for entries with a supported package. (`?fw=` also accepts

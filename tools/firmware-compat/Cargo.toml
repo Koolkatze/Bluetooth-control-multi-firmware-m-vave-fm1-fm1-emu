@@ -1,0 +1,11 @@
+[package]
+name = "fm1-firmware-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+fm1-core = { path = "../../crates/fm1-core" }
+fm1-soc = { path = "../../crates/fm1-soc" }
+
+[workspace]

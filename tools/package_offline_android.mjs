@@ -13,6 +13,7 @@
  */
 import { readFile, writeFile, cp, rm, mkdir, stat } from "node:fs/promises";
 import { resolve, join, dirname, relative } from "node:path";
+import { createHash } from "node:crypto";
 import { fetchPackage, appFromPackage } from "../web/fwsc.js";
 
 const built = resolve(process.argv[2] || "_offline_web");
@@ -70,6 +71,17 @@ async function prepareCatalog(spec) {
       logs.push({ device: spec.namespace, id: f.id, bundled: false, reason: "bring your own .fwsc" });
       return;
     }
+    // A firmware source license need not cover third-party recorded music or
+    // bundled song libraries. These releases stay discoverable for manual
+    // import of the user's own lawfully obtained package rather than rehosting.
+    if (spec.namespace === "FM-1" && new Set(["amenity", "choppah", "fm1hero", "hue1", "sid"]).has(f.id)) {
+      delete f.package;
+      f.byo = true;
+      f.unavailable = "Paquete no redistribuido: consulta al autor sobre los contenidos de audio";
+      results[i] = f;
+      logs.push({ device: spec.namespace, id: f.id, bundled: false, reason: "third-party audio/song content rights not independently established" });
+      return;
+    }
     if (!permitted(f)) {
       // Non-redistributable firmware must remain discoverable as a Hub
       // information card, without shipping or fetching its binary.
@@ -84,6 +96,16 @@ async function prepareCatalog(spec) {
       const got = await fetchPackage(f, download);
       if (!got.bytes || got.bytes.length < 1024 || got.bytes.length > 15 * 1024 * 1024) {
         throw new Error("unexpected package size");
+      }
+      const actualHash = createHash("sha256").update(got.bytes).digest("hex");
+      if (f.compatibility?.sha256 && f.compatibility.sha256 !== actualHash) delete f.compatibility;
+      if (f.compatibility?.status === "failed") {
+        delete f.package;
+        f.remoteOnly = true;
+        f.unavailable = "Fallo de emulación comprobado; paquete no incluido offline";
+        results[i] = f;
+        logs.push({ device: spec.namespace, id: f.id, bundled: false, reason: "verified failed native boot probe" });
+        return;
       }
       // Validate the real update container before claiming it is available.
       const app = appFromPackage(got.bytes);

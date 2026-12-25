@@ -28,3 +28,18 @@ test('a catalog refresh preserves stock/manual handling, custom URBAN-1, and his
   assert.equal(new Set(catalog.firmwares.filter(f=>f.hub).map(f=>f.hub)).size,
     catalog.firmwares.filter(f=>f.hub).length);
 });
+
+test('current compatibility labels describe the exact catalog version; default has proven audio', () => {
+  const report = read('../docs/firmware-compatibility.json');
+  const byId = new Map(report.entries.map(e => [e.id, e]));
+  for (const f of catalog.firmwares) {
+    if (!f.compatibility) continue; // a newer, untested package must not inherit a result
+    const r = byId.get(f.id);
+    assert.ok(r, `No compatibility record for ${f.id}`);
+    assert.equal(f.compatibility.version, f.version);
+    assert.equal(f.compatibility.version, r.version);
+    assert.equal(f.compatibility.status, r.status);
+    if (r.sha256) assert.equal(f.compatibility.sha256, r.sha256);
+  }
+  if (ids.get(catalog.default).compatibility) assert.equal(ids.get(catalog.default).compatibility.status, 'boot-audio');
+});

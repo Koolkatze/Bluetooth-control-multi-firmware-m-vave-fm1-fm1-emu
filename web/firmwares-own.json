@@ -1,6 +1,6 @@
 {
   "note": "Local and supplemental FM-1 entries (URBAN-1, official firmware and publicly listed releases outside Firmware Hub). Source-only entries are not represented as playable or bundled. Run node tools/hub_catalog.mjs to merge current Hub versions.",
-  "default": "felucca",
+  "default": "felucca-salt",
   "firmwares": [
     {
       "id": "urban1",

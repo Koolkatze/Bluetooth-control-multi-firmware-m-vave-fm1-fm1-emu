@@ -35,6 +35,23 @@ if (SCREEN_ONLY) document.documentElement.setAttribute("data-screen-only", "");
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 
+const compatibilityLabel = (f) => {
+  const c = f.compatibility;
+  if (!c || c.version !== f.version) return "Compatibilidad aún no comprobada";
+  const labels = {
+    "boot-audio": "Arranque y audio comprobados",
+    "boot-display": "Pantalla comprobada · audio no confirmado",
+    "boot-silent-pcm": "Arranque comprobado · audio silencioso",
+    "needs-manual": "Requiere prueba manual",
+    "failed": "Fallo en prueba de emulación · experimental",
+    "timeout": "Prueba agotada · experimental",
+    "probe-error": "Prueba no concluyente",
+    "source-only": "Ficha: necesita paquete propio",
+    "download-error": "Paquete no disponible en la prueba",
+  };
+  return (labels[c.status] || "Compatibilidad aún no comprobada") + (c.clockMHz ? ` · ${c.clockMHz} MHz` : "");
+};
+
 const catalog = await (await fetch("firmwares.json", { cache: "no-store" })).json();
 // Merge the LAST successfully fetched FW Hub feed from Android private
 // storage before the selector/cards are constructed. The entire catalogue
@@ -341,6 +358,7 @@ if (DEVICE === "fm1") {
       el("p", "what", linkOnly ? "Ficha informativa: sin paquete .fwsc verificado para emulación. " + (f.about || "") :
         f.byo && DEVICE === "fm1" ? "The firmware the FM-1 ships with: a DX7-style FM synth, both cores running. " +
         "Bring your own copy (see below)." : f.about));
+    if (DEVICE === "fm1") card.append(el("p", "dim compatibility", compatibilityLabel(f)));
     if (DEVICE === "fm1" && MIDI_NOTES[f.id]) card.append(el("div", "midi", MIDI_NOTES[f.id]));
     card.append(links);
     list.append(card);
@@ -465,6 +483,7 @@ function noteVersion(f, version) {
   const opt = [...fwSel.options].find((o) => o.value === f.id);
   if (opt) opt.text = `${f.name} ${f.version}`;
   cards.get(f.id)?.querySelector(".head .dim")?.replaceChildren(f.version);
+  if (DEVICE === "fm1") cards.get(f.id)?.querySelector(".compatibility")?.replaceChildren(compatibilityLabel(f));
   if (f === fw) showFirmware();
 }
 const keptLocal = await keptEntry("local");

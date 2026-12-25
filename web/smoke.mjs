@@ -1,4 +1,4 @@
-// CI check of a built page (web/build.sh DIR): its wasm boots Felucca, fetched from its author's
+// CI check of a built page (web/build.sh DIR): its wasm boots the selected default, fetched from its author's
 // site, from the whole package like the page does, and makes audio frames and a screen; a note
 // into its MIDI IN jack (channel 1) sounds.
 //   node web/smoke.mjs [web/dist] [package.fwsc]   (a local package instead, e.g. M-VAVE's)
@@ -8,7 +8,7 @@ const { fetchPackage } = await import(new URL("fwsc.js", dir));
 const cat = JSON.parse(readFileSync(new URL("firmwares.json", dir)));
 const local = process.argv[3];
 const { bytes, url } = local ? { bytes: new Uint8Array(readFileSync(local)), url: local }
-  : await fetchPackage(cat.firmwares.find((f) => f.id === "felucca"));
+  : await fetchPackage(cat.firmwares.find((f) => f.id === cat.default));
 const { jitImports } = await import(new URL("jit.js", dir));
 let x;
 const { instance } = await WebAssembly.instantiate(readFileSync(new URL("fm1_web.wasm", dir)), { env: jitImports(() => x) });
