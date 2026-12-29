@@ -419,7 +419,11 @@ test("Workbench launcher routes SELECT, KNOB 1 and SEL before audio, PLAY boots 
   p.native.fm1SetDisplayMode(true);
   assert.equal(p.native.fm1NativeStatus().mode,"menu","no empty LCD before firmware");
   p.native.fm1PhysicalControl(0,12,1); // PLAY starts instead of sending transport
-  for(let i=0;i<5 && p.api.launchPhase!=="running";i++) await settle();
+  // Firmware hashing uses Web Crypto in a worker; wait for its actual
+  // asynchronous completion instead of assuming five event-loop turns.
+  const deadline = Date.now() + 5000;
+  while (p.api.launchPhase === "starting" && Date.now() < deadline)
+    await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(p.api.launchPhase,"running");
   const old = p.audio;
   assert.equal(old.messages.find(x=>x.type==="boot").mhz,120);
