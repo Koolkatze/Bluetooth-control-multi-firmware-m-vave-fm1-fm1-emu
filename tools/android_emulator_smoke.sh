@@ -49,6 +49,16 @@ PY
   sleep 5
 done
 adb exec-out screencap -p > android-before-start.png
+# Native startup must be landscape, even when the virtual device starts upright.
+python3 - <<'PYTHON'
+import struct
+with open('android-before-start.png', 'rb') as image:
+    png = image.read(24)
+assert png[:8] == b'\x89PNG\r\n\x1a\n'
+w, h = struct.unpack('>II', png[16:24])
+assert w > h, f'Workbench started in portrait: {w}x{h}'
+print(f'Landscape screenshot: {w}x{h}')
+PYTHON
 # In compact mode the native toolbar must be invisible by default.
 grep -q 'Mostrar controles' android-ui.xml
 grep -q 'Datos de sonido' android-ui.xml

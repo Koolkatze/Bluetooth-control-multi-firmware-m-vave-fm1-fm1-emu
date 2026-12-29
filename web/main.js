@@ -258,6 +258,9 @@ const saveFailure = error => saveMessage(`Not saved in browser: ${error.message}
 const wasm = await (await fetch("fm1_web.wasm")).arrayBuffer();   // the worklet gets its own copy
 // (the panel's instance runs no machine: its JIT import is never called)
 const ui = (await WebAssembly.instantiate(wasm, { env: { fm1_jit_compile: () => 0 } })).instance.exports;
+// The APK alone uses Workbench's orange finish. No firmware or input mapping
+// changes; the original desktop/web panels and the SMK-37 are unaffected.
+ui.panel_theme?.(nativeWindow.FM1Android ? 1 : 0);
 // the panel drawn: 0 the FM-1's, 1 the SMK-37's (setBoard; the canvas takes its size)
 let W = 0, H = 0, board = -1;
 const fitPanel = () => document.documentElement.style.setProperty("--above",

@@ -77,7 +77,7 @@ async function page(disk = storage(), initialSearch = '', selected = '', manualB
   const local = new Map(selected ? [['fm1.fw', selected]] : []);
   const location = { search: initialSearch, origin: 'http://localhost', pathname: '/' };
   const firmwareUpdateCalls = [];
-  const displayModes = [], viewportListeners = {}, lcdControlToggles = [];
+  const displayModes = [], viewportListeners = {}, lcdControlToggles = [], panelThemes = [];
   const environment = {
     setTimeout(fn, ms) { if (manualBootTimeout && ms === 30000) { bootTimer = fn; return 'boot-timer'; } return setTimeout(fn, ms); },
     clearTimeout(id) { if (id !== 'boot-timer') clearTimeout(id); },
@@ -92,7 +92,7 @@ async function page(disk = storage(), initialSearch = '', selected = '', manualB
     ResizeObserver: class { observe() {} }, scrollY: 0, Option: Element, navigator: {},
     fetch: async url => ({ json: async () => url === 'smk37/firmwares.json' ? { firmwares: [] } : cat,
       arrayBuffer: async () => new ArrayBuffer(0) }),
-    WebAssembly: { instantiate: async () => ({ instance: { exports: { panel_board() {}, panel_width: () => 100, panel_height: () => 100 } } }) },
+    WebAssembly: { instantiate: async () => ({ instance: { exports: { panel_board() {}, panel_theme(theme) { panelThemes.push(theme); }, panel_width: () => 100, panel_height: () => 100 } } }) },
     requestAnimationFrame() {}, addEventListener() {}, AudioContext, AudioWorkletNode,
     matchMedia: () => ({ matches: false }), confirm: () => true,
     fetchPackage: async f => ({ bytes: new Uint8Array(960).fill(f.id === 'a' ? 1 : 2), url: f.package }),
@@ -104,7 +104,7 @@ async function page(disk = storage(), initialSearch = '', selected = '', manualB
     get fw() { return fw; }, perf, setMhz(c) { mhz = c; }, get bootSeq() { return bootSeq; }
   }; })()`);
   const api = await run(...Object.values(environment));
-  return { api, disk, elements, location, native: environment.window, firmwareUpdateCalls, displayModes, viewportListeners, lcdControlToggles, expireBoot: () => bootTimer(), get audio() { return audio; }, get context() { return audioContext; } };
+  return { api, disk, elements, location, native: environment.window, firmwareUpdateCalls, displayModes, viewportListeners, lcdControlToggles, panelThemes, expireBoot: () => bootTimer(), get audio() { return audio; }, get context() { return audioContext; } };
 }
 test('firmware switch, clock reboot and audio-context replacement retain the latest flash', async () => {
   const p = await page(); await p.api.startAudio(); await p.api.boot(); await settle();
@@ -382,4 +382,14 @@ test("tap on a playing Android LCD hides/restores floating shortcuts, not start 
   stage.listeners.click({ target: stage });
   stage.listeners.click({ target: stage });
   assert.equal(p.lcdControlToggles.length, 2);
+});
+
+test("only Android Workbench selects the orange FM-1 panel theme", async () => {
+  const android = await page(undefined, "", "", false, true);
+  const browser = await page();
+  assert.deepEqual(android.panelThemes, [1]);
+  assert.deepEqual(browser.panelThemes, [0]);
+  android.native.fm1SetDisplayMode(true);
+  android.native.fm1SetDisplayMode(false);
+  assert.deepEqual(android.panelThemes, [1], "LCD changes do not replace the panel theme");
 });

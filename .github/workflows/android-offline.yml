@@ -155,6 +155,8 @@ jobs:
 
       - name: Compile WebAssembly emulator for offline packaging
         run: |
+          rustc --test --edition=2021 crates/fm1-live/src/panel.rs -o /tmp/fm1-panel-test
+          /tmp/fm1-panel-test
           rustup target add wasm32-unknown-unknown
           web/build.sh _offline_web
 
@@ -218,6 +220,12 @@ jobs:
 
           This Android APK includes offline FM-1 firmware emulation, native
           Rust/AAudio synthesis and MIDI USB/BLE support.
+
+          In v0.2.20, Workbench has an orange instrument-inspired FM-1
+          panel, contrasting keys, a compact landscape layout with a separate
+          scrollable settings rack, and matching native keycaps and dialogs.
+          Both landscape rotations are supported. LCD-only mode, firmware
+          selection, MIDI, audio and hardware mirroring keep their behavior.
 
           In v0.2.19, the Android LCD-only view uses the real available
           display instead of a fixed 16:9 canvas. Immersive system bars,

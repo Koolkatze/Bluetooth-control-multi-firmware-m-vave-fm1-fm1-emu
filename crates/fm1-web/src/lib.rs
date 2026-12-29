@@ -526,6 +526,7 @@ static mut PANEL_TURN: [u32; 9] = [0; 9];
 static mut PANEL_POT: u16 = 900;
 /// Which panel the page draws: 0 the FM-1's, 1 the SMK-37's.
 static mut PANEL_BOARD: u32 = 0;
+static mut PANEL_ORANGE: bool = false;
 /// SMK-37: the analog inputs as set (fm1_soc::smk's ANALOG_* indices) and the pads' colours
 static mut PANEL_ANALOG: [u16; 23] = [0; 23];
 static mut PANEL_PADS: [u32; 16] = [0; 16];
@@ -544,6 +545,18 @@ pub extern "C" fn panel_board(b: u32) {
                 PANEL_ANALOG[fm1_soc::smk::ANALOG_PITCH as usize] = fm1_soc::smk::PITCH_REST;
                 PANEL_ANALOG[fm1_soc::smk::ANALOG_MOD as usize] = fm1_soc::smk::MOD_REST;
             }
+        }
+    }
+}
+
+/// Select the original grey or orange Workbench FM-1 finish.
+#[no_mangle]
+pub extern "C" fn panel_theme(orange: u32) {
+    unsafe {
+        let orange = orange != 0;
+        if PANEL_ORANGE != orange {
+            PANEL_ORANGE = orange;
+            PANEL_BASE = Vec::new();
         }
     }
 }
@@ -601,7 +614,7 @@ pub extern "C" fn panel_draw() -> *const u8 {
     unsafe {
         let smk = PANEL_BOARD == 1;
         if PANEL_BASE.is_empty() {
-            PANEL_BASE = if smk { panel_smk::base() } else { panel::base() };
+            PANEL_BASE = if smk { panel_smk::base() } else { panel::base_themed(PANEL_ORANGE) };
             PANEL_BUF = vec![0; PANEL_BASE.len()];
         }
         if PANEL_LCD.is_empty() {
@@ -631,7 +644,7 @@ pub extern "C" fn panel_draw() -> *const u8 {
                 leds: &PANEL_LEDS,
                 turning: &std::array::from_fn(|i| PANEL_TURN[i]),
             };
-            panel::draw(&mut PANEL_BUF, &PANEL_BASE, &st);
+            panel::draw_themed(&mut PANEL_BUF, &PANEL_BASE, &st, PANEL_ORANGE);
         }
         // 0RGB -> RGBA bytes in place (little endian: R G B A)
         for p in PANEL_BUF.iter_mut() {

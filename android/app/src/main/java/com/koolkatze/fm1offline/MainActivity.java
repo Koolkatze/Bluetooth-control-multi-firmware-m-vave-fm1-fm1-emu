@@ -12,6 +12,10 @@ import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.media.AudioManager;
@@ -204,6 +208,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // Keep both landscape rotations available, including on launch.
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         getWindow().setStatusBarColor(0xff08090b);
         getWindow().setNavigationBarColor(0xff08090b);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -426,12 +432,14 @@ public final class MainActivity extends Activity {
         LinearLayout controls = new LinearLayout(this);
         displayToolbar = controls;
         controls.setOrientation(LinearLayout.VERTICAL);
-        controls.setBackgroundColor(0xe6171b22);
+        controls.setBackground(instrumentSurface(0xf0241e19, 0xf0181512, 0xffb76b32, 7));
         controls.setPadding(dp(7), dp(3), dp(7), dp(3));
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
         startButton = toolbarButton("▶ Iniciar firmware", 13);
+        startButton.setBackground(instrumentKey(true, false));
+        startButton.setTextColor(0xff291509);
         panelButton = toolbarButton("Panel", 12);
         lcdButton = toolbarButton("Pantalla", 12);
         fitButton = toolbarButton("Original", 12);
@@ -445,6 +453,10 @@ public final class MainActivity extends Activity {
         buttons.addView(fitButton, new LinearLayout.LayoutParams(0, dp(46), 1.0f));
         buttons.addView(midiButton, new LinearLayout.LayoutParams(0, dp(46), 0.8f));
         buttons.addView(audioButton, new LinearLayout.LayoutParams(0, dp(46), 0.9f));
+        for (int i = 0; i < buttons.getChildCount(); i++) {
+            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) buttons.getChildAt(i).getLayoutParams();
+            params.setMargins(dp(2), 0, dp(2), 0);
+        }
         controls.addView(buttons);
         controls.setVisibility(View.GONE);
         FrameLayout.LayoutParams controlsParams = new FrameLayout.LayoutParams(
@@ -465,12 +477,12 @@ public final class MainActivity extends Activity {
         quickActions.setPadding(dp(3), 0, dp(3), 0);
         toggleControlsButton = toolbarButton("▲", 17);
         toggleControlsButton.setContentDescription("Mostrar controles");
-        toggleControlsButton.setBackgroundTintList(
-                android.content.res.ColorStateList.valueOf(0x99343e4a));
+        toggleControlsButton.setBackground(instrumentKey(false, true));
+        toggleControlsButton.setTextColor(0xffffb16d);
         infoButton = toolbarButton("ⓘ", 19);
         infoButton.setContentDescription("Datos de sonido");
-        infoButton.setBackgroundTintList(
-                android.content.res.ColorStateList.valueOf(0x99343e4a));
+        infoButton.setBackground(instrumentKey(false, true));
+        infoButton.setTextColor(0xffffb16d);
         LinearLayout.LayoutParams quickButtonParams =
                 new LinearLayout.LayoutParams(dp(42), dp(38));
         quickButtonParams.setMargins(dp(2), 0, dp(2), 0);
@@ -481,7 +493,7 @@ public final class MainActivity extends Activity {
         quickActions.addView(infoButton, infoParams);
         FrameLayout.LayoutParams quickParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(40),
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                Gravity.BOTTOM | Gravity.END);
         quickParams.bottomMargin = dp(4);
         displayQuickParams = quickParams;
         root.addView(quickActions, quickParams);
@@ -555,14 +567,12 @@ public final class MainActivity extends Activity {
         if (displayPageParams == null || displayToolbar == null || web == null) return;
         // Only an open toolbar takes layout space. Collapsed controls float at
         // the corner, and a tap on the LCD can hide even these two buttons.
-        int bottom = lcdFullscreen && displayToolbar.getVisibility() == View.VISIBLE
-                ? dp(98) : 0;
+        int bottom = displayToolbar.getVisibility() == View.VISIBLE ? dp(98) : 0;
         if (displayPageParams.bottomMargin != bottom) {
             displayPageParams.bottomMargin = bottom;
             web.setLayoutParams(displayPageParams);
         }
-        displayQuickParams.gravity = Gravity.BOTTOM |
-                (lcdFullscreen ? Gravity.END : Gravity.CENTER_HORIZONTAL);
+        displayQuickParams.gravity = Gravity.BOTTOM | Gravity.END;
         displayQuickActions.setLayoutParams(displayQuickParams);
     }
 
@@ -577,6 +587,8 @@ public final class MainActivity extends Activity {
     private void setLcdFullscreen(boolean enabled, boolean adaptive) {
         boolean changed = lcdFullscreen != enabled;
         lcdFullscreen = enabled;
+        if (panelButton != null) panelButton.setActivated(!enabled);
+        if (lcdButton != null) lcdButton.setActivated(enabled);
         if (fitButton != null) {
             fitButton.setText(adaptive ? "Original" : "Adaptar");
             fitButton.setVisibility(enabled ? View.VISIBLE : View.GONE);
@@ -611,14 +623,45 @@ public final class MainActivity extends Activity {
     private Button toolbarButton(String label, int fontSize) {
         Button button = new Button(this);
         button.setText(label);
-        button.setTextColor(0xffffffff);
+        button.setTextColor(new ColorStateList(
+                new int[][] { new int[] { android.R.attr.state_activated }, new int[] {} },
+                new int[] { 0xff291509, 0xffffeee1 }));
         button.setTextSize(fontSize);
         button.setAllCaps(false);
         button.setMinWidth(0);
         button.setMinHeight(0);
         button.setPadding(0, 0, 0, 0);
-        button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff343e4a));
+        button.setBackgroundTintList(null);
+        button.setBackground(instrumentKey(false, false));
         return button;
+    }
+
+    private GradientDrawable instrumentSurface(int top, int bottom, int edge, int radius) {
+        GradientDrawable surface = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[] {top, bottom});
+        surface.setCornerRadius(dp(radius));
+        surface.setStroke(dp(1), edge);
+        return surface;
+    }
+
+    /** Physical-style keycaps; pressed and selected states remain distinct.
+     *  These are ordinary accessible Android buttons, not decorative images. */
+    private StateListDrawable instrumentKey(boolean primary, boolean floating) {
+        int upper = floating ? 0xb83c3027 : 0xff3d342d;
+        int lower = floating ? 0xb81c1713 : 0xff251f1a;
+        int edge = floating ? 0xcaa17448 : 0xff70543d;
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {-android.R.attr.state_enabled},
+                instrumentSurface(0xff292521, 0xff1e1a17, 0xff45382c, 5));
+        states.addState(new int[] {android.R.attr.state_pressed},
+                instrumentSurface(primary ? 0xffd4772a : 0xff211914,
+                        primary ? 0xfff8a052 : 0xff3c2b1d, 0xffffb46b, 5));
+        states.addState(new int[] {android.R.attr.state_activated},
+                instrumentSurface(0xffffae58, 0xffe68129, 0xffffc080, 5));
+        states.addState(new int[] {},
+                primary ? instrumentSurface(0xffffae58, 0xffe68129, 0xffffc080, 5)
+                        : instrumentSurface(upper, lower, edge, 5));
+        return states;
     }
 
     private void updateStatus(String message) {

@@ -224,9 +224,20 @@ pub fn text(buf: &mut [u32], cx: f32, y: f32, s: &str, scale: usize, color: u32)
 
 /// The parts that never change: body, trays, bezel, labels.
 pub fn base() -> Vec<u32> {
+    base_themed(false)
+}
+
+/// Workbench's optional orange hardware-inspired finish. The default panel
+/// remains unchanged for the web emulator, desktop and plugin.
+pub fn base_themed(orange: bool) -> Vec<u32> {
     canvas(W);
     let mut b = vec![ROOM; W * H];
-    rrect(&mut b, 14.0, 14.0, (W - 28) as f32, (H - 28) as f32, 30.0, BODY_TOP, BODY_BOT);
+    let (body_top, body_bot, silk) = if orange { (0xffa143, 0xd96b18, 0x33231b) }
+        else { (BODY_TOP, BODY_BOT, SILK) };
+    if orange {
+        rrect(&mut b, 14.0, 18.0, (W - 28) as f32, (H - 28) as f32, 30.0, 0x71310c, 0x472207);
+    }
+    rrect(&mut b, 14.0, 14.0, (W - 28) as f32, (H - 28) as f32, 30.0, body_top, body_bot);
     // screen bezel
     rrect(&mut b, 352.0, 24.0, 516.0, 516.0, 22.0, 0x0e0e10, 0x0b0b0c);
     // OCT tray, button tray, keyboard tray
@@ -234,14 +245,18 @@ pub fn base() -> Vec<u32> {
     rrect(&mut b, 896.0, 222.0, 360.0, 160.0, 16.0, TRAY, TRAY);
     rrect(&mut b, 34.0, 562.0, 1212.0, 236.0, 26.0, 0x2f2f33, 0x27272a);
     // knob labels
-    text(&mut b, POT.0, POT.1 - POT.2 - 24.0, "MASTER", 2, SILK);
+    text(&mut b, POT.0, POT.1 - POT.2 - 24.0, "MASTER", 2, silk);
     for (name, _, cx, cy, r) in ENCS.iter() {
-        text(&mut b, *cx, cy - r - 24.0, name, 2, SILK);
+        text(&mut b, *cx, cy - r - 24.0, name, 2, silk);
     }
     // PLAY / REC outlined, as on the panel
     rrect(&mut b, 1134.0, 302.0, 112.0, 72.0, 10.0, 0x3c6b43, 0x3c6b43);
     rrect(&mut b, 1136.0, 304.0, 108.0, 68.0, 9.0, TRAY, TRAY);
-    text(&mut b, 640.0, 552.0 - 2.0, "FM-1  FELUCCA", 1, 0x8c8a85);
+    if orange {
+        text(&mut b, 640.0, 550.0, "FM-1  WORKBENCH", 1, silk);
+    } else {
+        text(&mut b, 640.0, 550.0, "FM-1  FELUCCA", 1, 0x8c8a85);
+    }
     b
 }
 
@@ -283,6 +298,10 @@ fn bright(f: f32) -> f32 {
 }
 
 pub fn draw(buf: &mut [u32], base: &[u32], st: &State) {
+    draw_themed(buf, base, st, false);
+}
+
+pub fn draw_themed(buf: &mut [u32], base: &[u32], st: &State, orange: bool) {
     canvas(W);
     buf.copy_from_slice(base);
     // the LCD at 2x
@@ -313,18 +332,63 @@ pub fn draw(buf: &mut [u32], base: &[u32], st: &State) {
         rrect(buf, x as f32 + 1.0, y as f32 + 3.0, w as f32, h as f32, 9.0, 0x1c1d20, 0x1c1d20);
         let (top, bot) = (mix(BTN_TOP, tint, led * 0.85), mix(BTN_BOT, tint, led * 0.7));
         rrect(buf, x as f32, y as f32 + off, w as f32, h as f32, 9.0, top, bot);
-        let ink = if led > 0.5 { 0x2a1a03 } else { BTN_INK };
+        let ink = if led > 0.5 { 0x2a1a03 } else if orange { 0xf6ebdf } else { BTN_INK };
         text(buf, (x + w / 2) as f32, (y + h / 2) as f32 - 7.0 + off, name, 2, ink);
     }
     // note keys: pills with a ridge; pressed and lit keys glow
-    for (id, x, y, w, h, _) in keys() {
+    for (id, x, y, w, h, black) in keys() {
         let down = st.down[id as usize];
         let led = bright(st.leds[id as usize]);
         let off = if down { 3.0 } else { 0.0 };
         rrect(buf, x as f32 + 1.0, y as f32 + 4.0, w as f32, h as f32, w as f32 / 2.0, 0x1a1a1c, 0x1a1a1c);
         let heat = if down { 0.55 } else { led * 0.6 };
-        rrect(buf, x as f32, y as f32 + off, w as f32, h as f32, w as f32 / 2.0, mix(KEY_TOP, AMBER, heat), mix(KEY_BOT, AMBER, heat * 0.8));
-        let line = mix(KEY_LINE, 0xffe2b0, if down { 1.0 } else { led });
+        let (key_top, key_bot, key_line) = if orange {
+            if black { (0x444345, 0x232326, 0x777477) }
+            else { (0xf9f0e2, 0xcbbfb0, 0xa39a8b) }
+        } else { (KEY_TOP, KEY_BOT, KEY_LINE) };
+        rrect(buf, x as f32, y as f32 + off, w as f32, h as f32, w as f32 / 2.0, mix(key_top, AMBER, heat), mix(key_bot, AMBER, heat * 0.8));
+        let line = mix(key_line, 0xffe2b0, if down { 1.0 } else { led });
         rrect(buf, (x + w / 2) as f32 - 2.5, y as f32 + 18.0 + off, 5.0, h as f32 - 36.0, 2.5, line, line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orange_finish_changes_only_panel_pixels_and_not_firmware_lcd_or_hit_positions() {
+        let gray = base();
+        let orange = base_themed(true);
+        assert_eq!(gray.len(), W * H);
+        assert_eq!(orange.len(), W * H);
+        let chassis = 100 * W + 30;
+        assert_ne!(gray[chassis], orange[chassis]);
+        assert!(((orange[chassis] >> 16) & 255) > ((orange[chassis] >> 8) & 255));
+
+        let lcd = vec![0xf81f; 240 * 240];
+        let st = State {
+            lcd: &lcd, enc_clicks: &[0; 7], pot: 512, down: &[false; 41],
+            leds: &[0.0; 41], turning: &[0; 8],
+        };
+        let mut a = vec![0; W * H];
+        let mut b = vec![0; W * H];
+        draw(&mut a, &gray, &st);
+        draw_themed(&mut b, &orange, &st, true);
+        for y in LCD_Y..LCD_Y + 480 {
+            let at = y * W + LCD_X;
+            assert_eq!(&a[at..at + 480], &b[at..at + 480]);
+        }
+        let white = keys().into_iter().find(|k| !k.5).unwrap();
+        let black = keys().into_iter().find(|k| k.5).unwrap();
+        let sample = |k: (u8, usize, usize, usize, usize, bool)| b[(k.2 + 30) * W + k.1 + 15];
+        assert!((sample(white) & 255) > (sample(black) & 255));
+        assert_eq!(hit(POT.0, POT.1), Some(Ctl::Pot));
+        for (_, id, x, y, w, h) in buttons() {
+            assert_eq!(hit((x + w / 2) as f32, (y + h / 2) as f32), Some(Ctl::Btn(id)));
+        }
+        for (id, x, y, w, h, _) in keys() {
+            assert_eq!(hit((x + w / 2) as f32, (y + h / 2) as f32), Some(Ctl::Key(id)));
+        }
     }
 }
