@@ -6,7 +6,7 @@
 import { fetchPackage, appFromPackage } from "./fwsc.js";
 import { ScreenAnalyzer, renderAdaptiveLCD } from "./screen-adapter.js";
 import { drawMobileLCD } from "./mobile-lcd.js?v=lcd-live-20261031";
-import { computeLCDSize } from "./lcd-fit.js";
+import { computeLCDSize, computeLCDRaster } from "./lcd-fit.js";
 import { SaveStore, packageHash, changedSectors, packSectors, exportSave, importSave } from "./persistence.js";
 
 const CLOCKS = [60, 80, 100, 120, 160, 200, 240];
@@ -150,10 +150,9 @@ const viewToggle = document.getElementById("view-toggle");
 const fitToggle = document.getElementById("fit-toggle");
 const lcdStage = document.querySelector(".stage");
 
-// Size in CSS pixels, not framebuffer pixels: the native Android root has
-// already reserved the status bar, cutout and bottom system navigation.
-// Measuring the actual WebView prevents the old width:100% rule from
-// clipping the firmware's top/bottom on landscape phones.
+// The native root handles display cutouts and the expanded toolbar. Use the
+// actual WebView size, not a fixed 16:9 surface or a permanently reserved strip.
+let screenDirty = false;
 function resizeAndroidLCD() {
   if (!nativeWindow.FM1Android) return;
   if (!SCREEN_ONLY) {
@@ -168,10 +167,18 @@ function resizeAndroidLCD() {
     vv?.width || vw);
   const viewportHeight = Math.min(vh, document.documentElement.clientHeight || vh,
     vv?.height || vh);
-  const size = computeLCDSize(viewportWidth, viewportHeight,
-    { original: !ADAPTIVE_FIT });
+  const size = computeLCDSize(viewportWidth, viewportHeight, { original: !ADAPTIVE_FIT });
   lcdStage.style.setProperty("width", size.width + "px", "important");
   lcdStage.style.setProperty("height", size.height + "px", "important");
+  const raster = computeLCDRaster(size.width, size.height, { original: !ADAPTIVE_FIT });
+  if (canvas.width !== raster.width || canvas.height !== raster.height) {
+    canvas.width = raster.width;
+    canvas.height = raster.height;
+    screenDirty = true; // repaint even if the firmware has not sent a new frame
+  }
+}
+function syncNativeDisplay() {
+  nativeWindow.FM1Android?.setLcdMode?.(SCREEN_ONLY, ADAPTIVE_FIT);
 }
 nativeWindow.addEventListener?.("resize", resizeAndroidLCD);
 nativeWindow.visualViewport?.addEventListener?.("resize", resizeAndroidLCD);
@@ -195,14 +202,14 @@ function setDisplayMode(screenOnly, adaptiveFit = ADAPTIVE_FIT) {
     document.documentElement.setAttribute("data-lcd-original", "");
   else
     document.documentElement.removeAttribute("data-lcd-original");
-  resizeAndroidLCD();
-
   // Do not reboot the audio worklet or reload the page to change display mode.
   // The full panel is available only when explicitly requested.
   if (W > 0 && H > 0) {
     canvas.width = SCREEN_ONLY ? (ADAPTIVE_FIT ? 960 : 240) : W;
     canvas.height = SCREEN_ONLY ? (ADAPTIVE_FIT ? 540 : 240) : H;
   }
+  resizeAndroidLCD();
+  syncNativeDisplay();
   screenDirty = true;
   showDisplayMode();
 
@@ -218,12 +225,17 @@ if (SCREEN_ONLY && !ADAPTIVE_FIT)
 else
   document.documentElement.removeAttribute("data-lcd-original");
 resizeAndroidLCD();
+syncNativeDisplay();
+lcdStage.addEventListener("click", event => {
+  if (event.target !== startBtn && SCREEN_ONLY && startBtn.hidden) nativeWindow.FM1Android?.toggleLcdControls?.();
+});
 fitToggle.addEventListener("click", () => {
   setDisplayMode(SCREEN_ONLY, !ADAPTIVE_FIT);
 });
 viewToggle.addEventListener("click", async () => {
   const enteringLCD = !SCREEN_ONLY;
   setDisplayMode(enteringLCD);
+  if (nativeWindow.FM1Android) return; // Android owns the immersive window
   if (enteringLCD) {
     // This is a best-effort orientation request, not a prerequisite for LCD view.
     try {
@@ -260,7 +272,6 @@ fitPanel();
 let node = null;
 let frame = null;            // the latest LCD + LEDs from the audio thread
 let screenFrame = null;       // the latest LCD frame, kept directly from the audio thread
-let screenDirty = false;
 const down = new Uint8Array(64);           // keys and buttons held (FM-1: matrix ids 0..40; SMK-37: keys 0..36, buttons 37..54)
 const encClicks = new Int32Array(8);
 const turning = new Uint32Array(9);
@@ -278,6 +289,8 @@ function setBoard(b) {
   H = ui.panel_height();
   canvas.width = SCREEN_ONLY ? (ADAPTIVE_FIT ? 960 : 240) : W;
   canvas.height = SCREEN_ONLY ? (ADAPTIVE_FIT ? 540 : 240) : H;
+  resizeAndroidLCD();
+  screenDirty = true;
   // the synth's width follows the room left below the header and the bar (index.html's canvas rule)
   document.documentElement.style.setProperty("--aspect", String(W / H));
   document.documentElement.dataset.board = b ? "smk37" : "fm1";
@@ -1692,6 +1705,7 @@ nativeWindow.fm1AutoMirrorStart = () => {
   if (USE_NATIVE_SYNTH && !nativeRunning && !node && !startBtn.disabled) startBtn.click();
 };
 nativeWindow.fm1SetDisplayMode = (lcd) => setDisplayMode(Boolean(lcd));
+nativeWindow.fm1ToggleLcdFit = () => setDisplayMode(true, !ADAPTIVE_FIT);
 // Android native audio controls: the low-latency mode remains the recommended
 // default; larger buffers are optional rather than silently forced on users.
 nativeWindow.fm1SetAudioProfile = (profile) => {

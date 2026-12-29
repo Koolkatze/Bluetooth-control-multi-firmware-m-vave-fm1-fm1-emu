@@ -39,3 +39,25 @@ test("renderer never includes a synthesizer panel and preserves source pixels", 
   assert.equal(calls.filter(c => c[0] === "draw").length, 2);
   assert.deepEqual(calls.find(c => c[0] === "lcd"), ["lcd", 240, 240]);
 });
+
+test("ultrawide compositor fits all strips at identical scale and falls back without cropping", () => {
+  globalThis.ImageData = class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } };
+  globalThis.document = { createElement: () => ({ getContext: () => ({ putImageData() {} }) }) };
+  const draws = [];
+  const ctx = { fillRect() {}, drawImage(_, ...args) { draws.push(args); } };
+  const lcd = screen(); bar(lcd, 10, 110); bar(lcd, 130, 220);
+  assert.equal(drawMobileLCD(ctx, lcd, 928, 420).mode, "horizontal");
+  assert.equal(draws.length, 2);
+  assert.equal(draws[0][3] + draws[1][3], 240);
+  for (const [sx, sy, sw, sh, dx, dy, dw, dh] of draws) {
+    assert.ok(sx >= 0 && sy >= 0 && sx + sw <= 240 && sy + sh <= 240);
+    assert.ok(dx >= -1e-8 && dy >= -1e-8 && dx + dw <= 928 + 1e-8 && dy + dh <= 420 + 1e-8);
+    assert.ok(Math.abs(dw / sw - dh / sh) < 1e-8);
+  }
+  assert.equal(draws[0][6], draws[1][6]);
+  draws.length = 0;
+  const full = screen(); bar(full, 0, 240);
+  assert.equal(drawMobileLCD(ctx, full, 928, 420).mode, "original");
+  assert.deepEqual(draws[0].slice(0, 4), [0, 0, 240, 240]);
+  assert.deepEqual(draws[0].slice(4), [254, 0, 420, 420]);
+});

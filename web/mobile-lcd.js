@@ -70,15 +70,19 @@ export function drawMobileLCD(ctx, lcd, width, height, { horizontal = true } = {
   }
   const split = horizontal && width > height * 1.3 ? findSafeSplit(lcd) : null;
   if (split !== null) {
-    const pad = Math.max(8, Math.round(width * 0.018));
-    const gap = pad;
-    const columnWidth = (width - pad * 2 - gap) / 2;
-    const columnHeight = height - pad * 2;
-    ctx.fillStyle = "#0d1117";
-    ctx.fillRect(pad, pad, columnWidth, columnHeight);
-    ctx.fillRect(pad + columnWidth + gap, pad, columnWidth, columnHeight);
-    place(0, 0, SIDE, split, pad, pad, columnWidth, columnHeight);
-    place(0, split, SIDE, SIDE - split, pad + columnWidth + gap, pad, columnWidth, columnHeight);
+    // Scale both strips uniformly, with a tiny separator and no frame
+    // around them. Center the complete pair in the real ultrawide viewport.
+    const gap = Math.min(4, width * 0.01);
+    const scale = Math.min((width - gap) / (SIDE * 2),
+      height / Math.max(split, SIDE - split));
+    const columnWidth = SIDE * scale;
+    const left = (width - 2 * columnWidth - gap) / 2;
+    const topHeight = split * scale;
+    const bottomHeight = (SIDE - split) * scale;
+    ctx.drawImage(source, 0, 0, SIDE, split, left,
+      (height - topHeight) / 2, columnWidth, topHeight);
+    ctx.drawImage(source, 0, split, SIDE, SIDE - split,
+      left + columnWidth + gap, (height - bottomHeight) / 2, columnWidth, bottomHeight);
     return { mode: "horizontal", split, visible };
   }
   place(0, 0, SIDE, SIDE, 0, 0, width, height);

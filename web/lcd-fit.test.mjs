@@ -1,36 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { computeLCDSize } from "./lcd-fit.js";
+import { computeLCDSize, computeLCDRaster } from "./lcd-fit.js";
 
-function fits(w, h, original = false) {
-  const result = computeLCDSize(w, h, { original });
-  assert.ok(result.width <= w - 16, "LCD exceeded horizontal viewport");
-  assert.ok(result.height <= h - 64, "LCD exceeded safe vertical viewport");
-  assert.ok(result.width > 0 && result.height > 0);
-  const ratio = original ? 1 : 16 / 9;
-  assert.ok(Math.abs(result.width / result.height - ratio) <= .012,
-    "Firmware LCD aspect ratio must be preserved");
-  return result;
-}
-
-test("landscape phone: full LCD fits above Android's bottom control toggle", () => {
-  const horizontal = fits(1536, 590);
-  const original = fits(1536, 590, true);
-  assert.equal(horizontal.height, 526);
-  assert.equal(original.width, original.height);
-  assert.ok(original.width < horizontal.width);
-});
-
-test("portrait phone: fit by width and avoid clipping", () => {
-  const horizontal = fits(390, 740);
-  const original = fits(390, 740, true);
-  assert.equal(horizontal.width, 374);
-  assert.equal(original.width, 374);
-});
-
-test("rotation, short screens and split screen preserve bounds", () => {
-  for (const [w, h] of [[848, 380], [600, 260], [320, 420], [1920, 900], [320, 180]]) {
-    fits(w, h, true);
-    fits(w, h, false);
+test("ultrawide Android display: adaptive LCD uses the entire viewport", () => {
+  for (const [width, height] of [[1536, 590], [928, 420], [1080, 480], [390, 740], [320, 180]]) {
+    assert.deepEqual(computeLCDSize(width, height), { width, height });
+    const side = Math.min(width, height);
+    assert.deepEqual(computeLCDSize(width, height, { original: true }), { width: side, height: side });
   }
+});
+test("rotation and opening the native toolbar use the changed viewport, not fixed margins", () => {
+  assert.deepEqual(computeLCDSize(928, 420), { width: 928, height: 420 });
+  assert.deepEqual(computeLCDSize(928, 322), { width: 928, height: 322 });
+  assert.deepEqual(computeLCDSize(420, 928), { width: 420, height: 928 });
+});
+test("raster tracks viewport ratio and bounds large surfaces", () => {
+  assert.deepEqual(computeLCDRaster(928, 420), { width: 928, height: 420 });
+  const large = computeLCDRaster(2400, 1080);
+  assert.deepEqual(large, { width: 1280, height: 576 });
+  assert.deepEqual(computeLCDRaster(420, 420, { original: true }), { width: 240, height: 240 });
+  assert.deepEqual(computeLCDSize(0, 0), { width: 1, height: 1 });
 });

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as persistence from './persistence.js';
 import * as screenAdapter from './screen-adapter.js';
-import { computeLCDSize } from './lcd-fit.js';
+import { computeLCDSize, computeLCDRaster } from './lcd-fit.js';
 const settle = () => new Promise(resolve => setImmediate(resolve));
 class Element {
   constructor(text = '', value = '') {
@@ -43,7 +43,7 @@ async function page(disk = storage(), initialSearch = '', selected = '', manualB
   const elements = new Map();
   const document = { documentElement: new Element(),
     getElementById(id) { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
-    createElement() { return new Element(); }, querySelector() { return new Element(); }, addEventListener() {} };
+    createElement() { return new Element(); }, querySelector(selector) { return this.getElementById(selector); }, addEventListener() {} };
   const cat = { default: 'a', firmwares: ['a', 'b'].map(id => ({ id, name: id, version: '1',
     package: `https://example.test/${id}.fwsc`, author: 'test', license: 'MIT', about: '' })) };
   let audio, audioContext;
@@ -77,13 +77,16 @@ async function page(disk = storage(), initialSearch = '', selected = '', manualB
   const local = new Map(selected ? [['fm1.fw', selected]] : []);
   const location = { search: initialSearch, origin: 'http://localhost', pathname: '/' };
   const firmwareUpdateCalls = [];
+  const displayModes = [], viewportListeners = {}, lcdControlToggles = [];
   const environment = {
     setTimeout(fn, ms) { if (manualBootTimeout && ms === 30000) { bootTimer = fn; return 'boot-timer'; } return setTimeout(fn, ms); },
     clearTimeout(id) { if (id !== 'boot-timer') clearTimeout(id); },
     document, location, window: nativeAndroid ? { FM1Android: {
       ready() {}, installedFirmwareUpdates() { return "{}"; },
+      setLcdMode(lcd, adaptive) { displayModes.push({ lcd, adaptive }); },
+      toggleLcdControls() { lcdControlToggles.push(true); },
       updateFirmwares(device, selected) { firmwareUpdateCalls.push({ device, selected }); return true; },
-    }, innerWidth: 1000, innerHeight: 520, addEventListener() {} } : undefined,
+    }, innerWidth: 1000, innerHeight: 520, addEventListener(type, cb) { viewportListeners[type] = cb; } } : undefined,
     history: { replaceState(_a, _b, url) { location.search = url; } },
     localStorage: { getItem: key => local.get(key), setItem: (key, value) => local.set(key, value) },
     ResizeObserver: class { observe() {} }, scrollY: 0, Option: Element, navigator: {},
@@ -93,7 +96,7 @@ async function page(disk = storage(), initialSearch = '', selected = '', manualB
     requestAnimationFrame() {}, addEventListener() {}, AudioContext, AudioWorkletNode,
     matchMedia: () => ({ matches: false }), confirm: () => true,
     fetchPackage: async f => ({ bytes: new Uint8Array(960).fill(f.id === 'a' ? 1 : 2), url: f.package }),
-    ...screenAdapter, computeLCDSize, ...persistence, SaveStore: class { constructor() { return disk; } } };
+    ...screenAdapter, computeLCDSize, computeLCDRaster, ...persistence, SaveStore: class { constructor() { return disk; } } };
   const source = readFileSync(new URL('./main.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '');
   const run = new Function(...Object.keys(environment), `return (async () => { ${source}\nreturn {
     startAudio, boot, flushRunning, setLatency, get running() { return running; },
@@ -101,7 +104,7 @@ async function page(disk = storage(), initialSearch = '', selected = '', manualB
     get fw() { return fw; }, perf, setMhz(c) { mhz = c; }, get bootSeq() { return bootSeq; }
   }; })()`);
   const api = await run(...Object.values(environment));
-  return { api, disk, elements, location, native: environment.window, firmwareUpdateCalls, expireBoot: () => bootTimer(), get audio() { return audio; }, get context() { return audioContext; } };
+  return { api, disk, elements, location, native: environment.window, firmwareUpdateCalls, displayModes, viewportListeners, lcdControlToggles, expireBoot: () => bootTimer(), get audio() { return audio; }, get context() { return audioContext; } };
 }
 test('firmware switch, clock reboot and audio-context replacement retain the latest flash', async () => {
   const p = await page(); await p.api.startAudio(); await p.api.boot(); await settle();
@@ -342,4 +345,41 @@ test('Firmware tab buttons invoke only selected or all native firmware updates',
     { device: 'fm1', selected: 'a' }, { device: 'fm1', selected: '' }
   ]);
   await p.native.fm1FirmwareUpdateProgress({ kind: 'finished' });
+});
+
+test("Android LCD follows ultrawide viewport and rotation, retains Original and audio", async () => {
+  const p = await page(storage(), "?screen=0&fit=1", "", false, true);
+  await p.api.startAudio(); await p.api.boot();
+  const worklet = p.audio, canvas = p.elements.get("panel");
+  p.native.fm1SetDisplayMode(true);
+  assert.deepEqual([canvas.width, canvas.height], [1000, 520]);
+  assert.deepEqual(p.displayModes.at(-1), { lcd: true, adaptive: true });
+  p.native.innerWidth = 928; p.native.innerHeight = 420;
+  p.viewportListeners.resize();
+  assert.deepEqual([canvas.width, canvas.height], [928, 420]);
+  p.native.innerHeight = 322;
+  p.viewportListeners.resize();
+  assert.deepEqual([canvas.width, canvas.height], [928, 322]);
+  p.native.fm1ToggleLcdFit();
+  assert.deepEqual([canvas.width, canvas.height], [240, 240]);
+  assert.deepEqual(p.displayModes.at(-1), { lcd: true, adaptive: false });
+  p.native.fm1SetDisplayMode(false);
+  assert.deepEqual([canvas.width, canvas.height], [100, 100]);
+  assert.deepEqual(p.displayModes.at(-1), { lcd: false, adaptive: false });
+  assert.equal(p.audio, worklet);
+});
+
+test("tap on a playing Android LCD hides/restores floating shortcuts, not start or panel", async () => {
+  const p = await page(storage(), "?screen=0&fit=1", "", false, true);
+  const stage = p.elements.get(".stage"), start = p.elements.get("start");
+  await p.api.startAudio(); await p.api.boot();
+  start.hidden = true;
+  stage.listeners.click({ target: stage });
+  assert.equal(p.lcdControlToggles.length, 0);
+  p.native.fm1SetDisplayMode(true);
+  stage.listeners.click({ target: start });
+  assert.equal(p.lcdControlToggles.length, 0);
+  stage.listeners.click({ target: stage });
+  stage.listeners.click({ target: stage });
+  assert.equal(p.lcdControlToggles.length, 2);
 });

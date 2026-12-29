@@ -94,6 +94,36 @@ adb pull /sdcard/fm1-expanded-ui.xml android-expanded-ui.xml
 grep -q 'Ocultar controles' android-expanded-ui.xml
 grep -q 'Iniciar firmware' android-expanded-ui.xml
 grep -q 'Pantalla' android-expanded-ui.xml
+# Enter the new native immersive LCD mode; its chrome is collapsed, and
+# the format selector is reachable when the toolbar is opened again.
+python3 - <<'PYTHON'
+import re, subprocess, xml.etree.ElementTree as ET
+root = ET.parse('android-expanded-ui.xml').getroot()
+button = next(n for n in root.iter('node') if n.get('text') == 'Pantalla')
+x0,y0,x1,y1 = map(int,re.findall(r'\d+',button.get('bounds','')))
+subprocess.run(['adb','shell','input','tap',str((x0+x1)//2),str((y0+y1)//2)],check=True)
+PYTHON
+sleep 2
+adb shell uiautomator dump /sdcard/fm1-lcd-ui.xml
+adb pull /sdcard/fm1-lcd-ui.xml android-lcd-ui.xml
+adb exec-out screencap -p > android-lcd.png
+grep -q 'Mostrar controles' android-lcd-ui.xml
+if grep -q 'Iniciar firmware' android-lcd-ui.xml; then
+  echo "LCD mode must close the native toolbar on entry"
+  exit 1
+fi
+python3 - <<'PYTHON'
+import re, subprocess, xml.etree.ElementTree as ET
+root = ET.parse('android-lcd-ui.xml').getroot()
+button = next(n for n in root.iter('node') if n.get('content-desc') == 'Mostrar controles')
+x0,y0,x1,y1 = map(int,re.findall(r'\d+',button.get('bounds','')))
+subprocess.run(['adb','shell','input','tap',str((x0+x1)//2),str((y0+y1)//2)],check=True)
+PYTHON
+sleep 1
+adb shell uiautomator dump /sdcard/fm1-lcd-controls.xml
+adb pull /sdcard/fm1-lcd-controls.xml android-lcd-controls.xml
+grep -q 'Cambiar formato de LCD' android-lcd-controls.xml
+grep -q 'Original' android-lcd-controls.xml
 adb logcat -d -s FM1Mobile:E > android-errors.log
 if grep -E 'WebView:.*(Uncaught|Failed to fetch|404|SyntaxError)' android-errors.log; then
   echo "WebView reported a fatal resource/JS error"

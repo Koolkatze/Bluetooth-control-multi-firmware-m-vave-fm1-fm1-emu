@@ -35,6 +35,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -92,6 +94,12 @@ public final class MainActivity extends Activity {
     private FirmwareUpdater firmwareUpdater;
     private PhysicalFm1Installer physicalFirmwareInstaller;
     private FrameLayout safeAreaRoot;
+    private LinearLayout displayToolbar;
+    private LinearLayout displayQuickActions;
+    private FrameLayout.LayoutParams displayPageParams;
+    private FrameLayout.LayoutParams displayQuickParams;
+    private Button fitButton;
+    private boolean lcdFullscreen;
     private ValueCallback<Uri[]> fileCallback;
     private MidiManager midiManager;
     private MidiDevice midiDevice;
@@ -247,8 +255,8 @@ public final class MainActivity extends Activity {
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int left, top, right, bottom;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
-                        | WindowInsets.Type.displayCutout());
+                Insets safe = insets.getInsets(WindowInsets.Type.displayCutout()
+                        | (lcdFullscreen ? 0 : WindowInsets.Type.systemBars()));
                 left = safe.left;
                 top = safe.top;
                 right = safe.right;
@@ -257,10 +265,10 @@ public final class MainActivity extends Activity {
                 bottom = Math.max(safe.bottom,
                         insets.getInsets(WindowInsets.Type.ime()).bottom);
             } else {
-                left = insets.getSystemWindowInsetLeft();
-                top = insets.getSystemWindowInsetTop();
-                right = insets.getSystemWindowInsetRight();
-                bottom = insets.getSystemWindowInsetBottom();
+                left = lcdFullscreen ? 0 : insets.getSystemWindowInsetLeft();
+                top = lcdFullscreen ? 0 : insets.getSystemWindowInsetTop();
+                right = lcdFullscreen ? 0 : insets.getSystemWindowInsetRight();
+                bottom = lcdFullscreen ? 0 : insets.getSystemWindowInsetBottom();
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                         insets.getDisplayCutout() != null) {
                     android.view.DisplayCutout cutout = insets.getDisplayCutout();
@@ -272,7 +280,7 @@ public final class MainActivity extends Activity {
             }
             // A little more breathing space below the status bar; on devices
             // that report zero insets, reserve at least 24dp for the clock.
-            view.setPadding(left, Math.max(top, dp(24)) + dp(10), right, bottom);
+            view.setPadding(left, lcdFullscreen ? top : Math.max(top, dp(24)) + dp(10), right, bottom);
             // We've applied these insets to the parent: don't apply them
             // again inside WebView via CSS env(safe-area-inset-top).
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
@@ -308,6 +316,12 @@ public final class MainActivity extends Activity {
                         new WebViewAssetLoader.InternalStoragePathHandler(this, updateFolder))
                 .build();
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (lcdFullscreen) setLcdFullscreen(false, true);
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
@@ -406,9 +420,11 @@ public final class MainActivity extends Activity {
         // float above the bottom edge only when explicitly expanded.
         FrameLayout.LayoutParams pageParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        displayPageParams = pageParams;
         root.addView(web, pageParams);
 
         LinearLayout controls = new LinearLayout(this);
+        displayToolbar = controls;
         controls.setOrientation(LinearLayout.VERTICAL);
         controls.setBackgroundColor(0xe6171b22);
         controls.setPadding(dp(7), dp(3), dp(7), dp(3));
@@ -418,11 +434,15 @@ public final class MainActivity extends Activity {
         startButton = toolbarButton("▶ Iniciar firmware", 13);
         panelButton = toolbarButton("Panel", 12);
         lcdButton = toolbarButton("Pantalla", 12);
+        fitButton = toolbarButton("Original", 12);
+        fitButton.setContentDescription("Cambiar formato de LCD");
+        fitButton.setVisibility(View.GONE);
         midiButton = toolbarButton("MIDI", 12);
         audioButton = toolbarButton("Audio", 12);
         buttons.addView(startButton, new LinearLayout.LayoutParams(0, dp(46), 2.0f));
         buttons.addView(panelButton, new LinearLayout.LayoutParams(0, dp(46), 0.8f));
         buttons.addView(lcdButton, new LinearLayout.LayoutParams(0, dp(46), 1.0f));
+        buttons.addView(fitButton, new LinearLayout.LayoutParams(0, dp(46), 1.0f));
         buttons.addView(midiButton, new LinearLayout.LayoutParams(0, dp(46), 0.8f));
         buttons.addView(audioButton, new LinearLayout.LayoutParams(0, dp(46), 0.9f));
         controls.addView(buttons);
@@ -439,6 +459,7 @@ public final class MainActivity extends Activity {
 
         // Two small, translucent, permanently reachable floating buttons.
         LinearLayout quickActions = new LinearLayout(this);
+        displayQuickActions = quickActions;
         quickActions.setOrientation(LinearLayout.HORIZONTAL);
         quickActions.setGravity(Gravity.CENTER);
         quickActions.setPadding(dp(3), 0, dp(3), 0);
@@ -462,15 +483,11 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(40),
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         quickParams.bottomMargin = dp(4);
+        displayQuickParams = quickParams;
         root.addView(quickActions, quickParams);
 
-        toggleControlsButton.setOnClickListener(v -> {
-            boolean expand = controls.getVisibility() != View.VISIBLE;
-            controls.setVisibility(expand ? View.VISIBLE : View.GONE);
-            toggleControlsButton.setText(expand ? "▼" : "▲");
-            toggleControlsButton.setContentDescription(
-                    expand ? "Ocultar controles" : "Mostrar controles");
-        });
+        toggleControlsButton.setOnClickListener(v ->
+                setToolbarExpanded(controls.getVisibility() != View.VISIBLE));
         infoButton.setOnClickListener(v -> showSoundDiagnostics());
 
         startButton.setOnClickListener(v -> invokeInWeb(
@@ -482,6 +499,9 @@ public final class MainActivity extends Activity {
         lcdButton.setOnClickListener(v -> invokeInWeb(
                 "window.fm1SetDisplayMode ? (window.fm1SetDisplayMode(true), 'ok') : 'notready'",
                 "Mostrando LCD del firmware…"));
+        fitButton.setOnClickListener(v -> invokeInWeb(
+                "window.fm1ToggleLcdFit ? (window.fm1ToggleLcdFit(), 'ok') : 'notready'",
+                "Ajustando LCD…"));
         midiButton.setOnClickListener(v -> showMidiPicker());
         audioButton.setOnClickListener(v -> {
             if (nativeActive) {
@@ -499,6 +519,81 @@ public final class MainActivity extends Activity {
 
         // Browser location is local HTTPS backed by packaged assets; no network is used.
         web.loadUrl(HOME);
+    }
+
+    /** System bars are hidden only in LCD mode; swiping an edge reveals them. */
+    private void applyLcdWindowMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams attrs = getWindow().getAttributes();
+            int cutoutMode = lcdFullscreen
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            if (attrs.layoutInDisplayCutoutMode != cutoutMode) {
+                attrs.layoutInDisplayCutoutMode = cutoutMode;
+                getWindow().setAttributes(attrs);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                if (lcdFullscreen) controller.hide(WindowInsets.Type.systemBars());
+                else controller.show(WindowInsets.Type.systemBars());
+            }
+        } else {
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (lcdFullscreen) flags |= View.SYSTEM_UI_FLAG_FULLSCREEN |
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+        if (safeAreaRoot != null) safeAreaRoot.requestApplyInsets();
+    }
+
+    private void refreshDisplayLayout() {
+        if (displayPageParams == null || displayToolbar == null || web == null) return;
+        // Only an open toolbar takes layout space. Collapsed controls float at
+        // the corner, and a tap on the LCD can hide even these two buttons.
+        int bottom = lcdFullscreen && displayToolbar.getVisibility() == View.VISIBLE
+                ? dp(98) : 0;
+        if (displayPageParams.bottomMargin != bottom) {
+            displayPageParams.bottomMargin = bottom;
+            web.setLayoutParams(displayPageParams);
+        }
+        displayQuickParams.gravity = Gravity.BOTTOM |
+                (lcdFullscreen ? Gravity.END : Gravity.CENTER_HORIZONTAL);
+        displayQuickActions.setLayoutParams(displayQuickParams);
+    }
+
+    private void setToolbarExpanded(boolean expanded) {
+        displayToolbar.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        toggleControlsButton.setText(expanded ? "▼" : "▲");
+        toggleControlsButton.setContentDescription(
+                expanded ? "Ocultar controles" : "Mostrar controles");
+        refreshDisplayLayout();
+    }
+
+    private void setLcdFullscreen(boolean enabled, boolean adaptive) {
+        boolean changed = lcdFullscreen != enabled;
+        lcdFullscreen = enabled;
+        if (fitButton != null) {
+            fitButton.setText(adaptive ? "Original" : "Adaptar");
+            fitButton.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        }
+        if (changed) {
+            // Enter with the toolbar closed; the waveform/LCD stays live.
+            if (displayQuickActions != null) displayQuickActions.setVisibility(View.VISIBLE);
+            if (displayToolbar != null) setToolbarExpanded(false);
+            applyLcdWindowMode();
+        }
+        refreshDisplayLayout();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && lcdFullscreen) applyLcdWindowMode();
     }
 
     @Override
@@ -791,6 +886,21 @@ public final class MainActivity extends Activity {
 
     /** This bridge is available only to the packaged, origin-restricted local page. */
     public final class NativeBridge {
+        @JavascriptInterface
+        public void setLcdMode(boolean enabled, boolean adaptive) {
+            runOnUiThread(() -> setLcdFullscreen(enabled, adaptive));
+        }
+
+        @JavascriptInterface
+        public void toggleLcdControls() {
+            runOnUiThread(() -> {
+                if (!lcdFullscreen || displayQuickActions == null) return;
+                boolean show = displayQuickActions.getVisibility() != View.VISIBLE;
+                if (!show) setToolbarExpanded(false);
+                displayQuickActions.setVisibility(show ? View.VISIBLE : View.GONE);
+            });
+        }
+
         @JavascriptInterface
         public void ready() {
             Log.i(TAG, "Local emulator UI ready");

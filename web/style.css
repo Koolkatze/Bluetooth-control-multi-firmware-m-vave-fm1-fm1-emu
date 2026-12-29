@@ -271,45 +271,37 @@ section li { margin: 4px 0; }
   border: 0; font-weight: 700; opacity: 1; pointer-events: auto;
 }
 [data-offline-app] .display-controls { z-index: 25; }
-/* The native root already applied Android's system-bar/keyboard insets.
-   Fill only the WebView area, leaving an actual 56px bottom safe strip for
-   its translucent ▲/▼ and ⓘ buttons. Neither LCD mode may overflow it. */
-[data-offline-app][data-screen-only] body {
-  height: 100dvh; min-height: 0; overflow: hidden;
-}
+/* Android owns system bars, cutout safety and the toolbar. The LCD stage
+   fills the WebView itself, including ultrawide phones; JS sizes the raster
+   to match. Original mode uses the largest square without clipping. */
+[data-offline-app][data-screen-only] body,
 [data-offline-app][data-screen-only] main {
-  height: 100dvh; min-height: 0; max-height: 100dvh;
-  padding: 8px 8px 56px; overflow: hidden;
+  width: 100%; height: 100dvh; min-height: 0; max-height: 100dvh;
+  margin: 0; padding: 0; overflow: hidden;
 }
 [data-offline-app][data-screen-only] .player,
 [data-offline-app][data-screen-only] .deck {
-  width: 100%; height: 100%; min-height: 0;
+  width: 100%; height: 100%; min-height: 0; gap: 0;
 }
-/* CSS fallback is aspect-preserving; main.js additionally measures the
-   live WebView viewport (including rotation and visualViewport changes) and
-   sets an exact pixel size. Never stretch a 16:9 LCD beyond available height. */
 [data-offline-app][data-screen-only] .stage {
-  width: min(calc(100vw - 16px), calc((100dvh - 64px) * 16 / 9));
-  max-width: 100%; height: auto; max-height: calc(100dvh - 64px);
-  min-height: 0; aspect-ratio: 16 / 9;
-  background: #10151c;
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: 100%; height: 100%; max-width: 100%; max-height: 100%;
+  min-height: 0; padding: 0; margin: 0; aspect-ratio: auto;
+  background: #06080c;
 }
 [data-offline-app][data-screen-only][data-lcd-original] .stage {
-  width: min(calc(100vw - 16px), calc(100dvh - 64px));
-  aspect-ratio: 1;
+  width: min(100vw, 100dvh); height: min(100vw, 100dvh); aspect-ratio: 1;
 }
 [data-offline-app][data-screen-only] .stage canvas {
   width: 100% !important; height: 100% !important;
   max-width: none !important; min-height: 0; display: block;
+  aspect-ratio: auto; object-fit: fill;
 }
-[data-offline-app][data-screen-only][data-lcd-original] .stage canvas {
-  aspect-ratio: 1; object-fit: contain;
-}
-[data-offline-app][data-screen-only] .display-controls {
-  top: 6px; right: 8px;
-}
-[data-offline-app][data-screen-only] .deck-head {
-  top: 6px; left: 8px; padding-right: 190px;
+/* Duplicate web chrome is replaced by the native collapsible toolbar. */
+[data-offline-app][data-screen-only] .display-controls,
+[data-offline-app][data-screen-only] .deck-head { display: none !important; }
+[data-offline-app][data-screen-only] #perfwarn {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 25;
 }
 [data-offline-app][data-screen-only] #start:not([hidden]) {
   width: 180px; height: 54px; font-size: 16px;
