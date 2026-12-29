@@ -66,27 +66,36 @@ if grep -q 'Iniciar firmware' android-ui.xml; then
   echo "The bulky control bar must start collapsed"
   exit 1
 fi
-# Open the native diagnostic dialog and verify real WebView
-# readiness is shown there, not in a permanent status footer.
-python3 - <<'PY'
+# Native controls may be visible before WebView has finished compiling the
+# WASM and reading the bundled catalog. Poll the real diagnostic (it captures
+# state when opened), with a hard bound and logs on failure.
+for attempt in $(seq 1 10); do
+  python3 - <<'PY'
 import re, subprocess, xml.etree.ElementTree as ET
 root = ET.parse('android-ui.xml').getroot()
-def tap(label):
-    matches = [node for node in root.iter('node')
-               if node.get('content-desc') == label]
-    assert matches, f'Missing visible {label} button'
-    coordinates = list(map(int, re.findall(r'\d+', matches[0].get('bounds', ''))))
-    assert len(coordinates) == 4, 'Missing coordinates'
-    subprocess.run(['adb', 'shell', 'input', 'tap',
-        str((coordinates[0] + coordinates[2]) // 2),
-        str((coordinates[1] + coordinates[3]) // 2)], check=True)
-tap('Datos de sonido')
+button = next(n for n in root.iter('node') if n.get('content-desc') == 'Datos de sonido')
+x0,y0,x1,y1 = map(int,re.findall(r'\d+',button.get('bounds','')))
+subprocess.run(['adb','shell','input','tap',str((x0+x1)//2),str((y0+y1)//2)],check=True)
 PY
-sleep 1
-adb shell uiautomator dump /sdcard/fm1-info-ui.xml
-adb pull /sdcard/fm1-info-ui.xml android-info-ui.xml
-grep -q 'Preparado' android-info-ui.xml
-adb shell input keyevent 4
+  sleep 1
+  adb shell uiautomator dump /sdcard/fm1-info-ui.xml
+  adb pull /sdcard/fm1-info-ui.xml android-info-ui.xml
+  if grep -q 'Preparado' android-info-ui.xml; then
+    echo "WebView ready on diagnostic attempt $attempt"
+    adb shell input keyevent 4
+    sleep 1
+    adb exec-out screencap -p > android-panel-ready.png
+    break
+  fi
+  adb shell input keyevent 4
+  if [[ "$attempt" -eq 10 ]]; then
+    cat android-info-ui.xml
+    adb logcat -d -s FM1Mobile:E > android-errors.log || true
+    echo "::error::Workbench did not report WebView readiness"
+    exit 1
+  fi
+  sleep 5
+done
 # The compact chevron must restore the original full toolbar.
 python3 - <<'PY'
 import re, subprocess, xml.etree.ElementTree as ET
