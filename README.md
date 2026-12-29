@@ -1,5 +1,9 @@
 # FM-1 Mobile Companion — multifirmware, pantalla ampliada y síntesis desde el móvil
 
+## Workbench v0.2.19 — pantalla LCD inmersiva
+
+En Android, **Pantalla** oculta las barras del sistema y aprovecha las dimensiones reales del móvil. El formato **Original** centra la LCD cuadrada al máximo tamaño disponible; **Adaptar** utiliza el área panorámica y reorganiza únicamente las franjas que se pueden separar sin perder píxeles. La botonera inferior se pliega, y un toque sobre la LCD durante la reproducción oculta o restaura los accesos flotantes. No reinicia el motor ni cambia el firmware físico. La orientación horizontal de Workbench se conserva.
+
 ## Blackhole Remote Mirror beta 5 — FM-1 nuevos y antiguos
 
 Firmware físico experimental, LCD USB automático con Workbench. Permite los chips Puya y UC25HQ80 mediante el parche de fm1-base; identidad `FM-1_910500`. Si Blackhole antiguo no empieza la comprobación (0 bloques), consulta la [recuperación ROM y la copia de seguridad](docs/midi-mapping.md#blackhole-beta-5-fm-1-nuevos-con-uc25hq80) antes de escribir. No hay prueba en hardware físico.
@@ -16,7 +20,7 @@ See [setup and protocol](docs/midi-mapping.md#blackhole-remote-mirror-workbench-
 
 **Tres descargas diferentes** para el ecosistema FM-1; la APK se instala en Android y los archivos `.fwsc` son firmwares para FM-1.
 
-- **📱 [FM-1 Workbench para Android — APK v0.2.18](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/v0.2.18/FM-1-Workbench-v0.2.18.apk)** · Emulador, sintetizador y pantalla principal en el móvil.
+- **📱 [FM-1 Workbench para Android — APK v0.2.19](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/v0.2.19/FM-1-Workbench-v0.2.19.apk)** · Emulador, sintetizador y pantalla principal en el móvil.
 - **🎛️ Blackhole Remote Mirror v0.1.0 beta 5 (FM-1 físico):** [⬇ Bluetooth + USB (.fwsc)](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/blackhole-remote-v0.1.0-beta.5/Blackhole-Remote-Mirror-v0.1.0-beta.5-Bluetooth-USB.fwsc) · [⬇ Solo USB (.fwsc)](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/blackhole-remote-v0.1.0-beta.5/Blackhole-Remote-Mirror-v0.1.0-beta.5-USB-Only.fwsc) · [Ver release y notas](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/tag/blackhole-remote-v0.1.0-beta.5). Controlador completo para manejar Workbench con los botones, knobs y teclado del FM-1.
 - **🎵 [URBAN-1 — firmware v0.4.20 (.fwsc)](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/download/urban1-firmware-v0.4.20/URBAN-1-v0.4.20-FX-EDIT-MASTER-TRACKS.fwsc)** · **REC TRACK 9 permite usar cualquiera de los 78 programas mientras suena la canción, incluso el mismo instrumento que otra pista**. Conserva su sintetizador independiente de 8 voces y los controles ENV/LFO/FX propios. [Ver release](https://github.com/Koolkatze/Bluetooth-control-multi-firmware-m-vave-fm1-fm1-emu/releases/tag/urban1-firmware-v0.4.20).
 
