@@ -114,8 +114,31 @@ x0,y0,x1,y1 = map(int,re.findall(r'\d+',button.get('bounds','')))
 subprocess.run(['adb','shell','input','tap',str((x0+x1)//2),str((y0+y1)//2)],check=True)
 PYTHON
 sleep 2
-adb shell uiautomator dump /sdcard/fm1-lcd-ui.xml
-adb pull /sdcard/fm1-lcd-ui.xml android-lcd-ui.xml
+# Fresh Android images show a system-owned, one-time immersive-mode tutorial.
+# Dismiss only that known tutorial, never an app error or unexpected dialog.
+for attempt in 1 2 3 4 5; do
+  adb shell uiautomator dump /sdcard/fm1-lcd-ui.xml
+  adb pull /sdcard/fm1-lcd-ui.xml android-lcd-ui.xml
+  if grep -q 'Viewing full screen' android-lcd-ui.xml; then
+    python3 - <<'PYTHON'
+import re, subprocess, xml.etree.ElementTree as ET
+root = ET.parse('android-lcd-ui.xml').getroot()
+system = {'android', 'com.android.systemui'}
+assert any(n.get('text') == 'Viewing full screen' and n.get('package') in system
+           for n in root.iter('node')), 'Unexpected fullscreen dialog'
+button = next(n for n in root.iter('node') if n.get('text') == 'Got it'
+              and n.get('package') in system)
+x0,y0,x1,y1 = map(int,re.findall(r'\d+',button.get('bounds','')))
+subprocess.run(['adb','shell','input','tap',str((x0+x1)//2),str((y0+y1)//2)],check=True)
+PYTHON
+    sleep 2
+    continue
+  fi
+  if grep -q 'Mostrar controles' android-lcd-ui.xml; then
+    break
+  fi
+  sleep 2
+done
 adb exec-out screencap -p > android-lcd.png
 grep -q 'Mostrar controles' android-lcd-ui.xml
 if grep -q 'Iniciar firmware' android-lcd-ui.xml; then
