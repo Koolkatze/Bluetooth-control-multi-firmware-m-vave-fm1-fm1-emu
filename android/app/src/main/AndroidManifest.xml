@@ -14,8 +14,8 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <application android:label="FM-1 Workbench"
-        android:icon="@drawable/fm1_launcher"
-        android:roundIcon="@drawable/fm1_launcher"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Fm1Theme"
         android:usesCleartextTraffic="false"
         android:hardwareAccelerated="true"

@@ -105,7 +105,8 @@ export function createWorkbenchUI(doc, stage, api) {
   ];
   const key = ([label, desc, action]) => {
     const b = el("button", "wb-key",label); b.type="button";
-    b.setAttribute("aria-label",desc); b.addEventListener("click",action); return b;
+    b.setAttribute("aria-label",desc);
+    b.addEventListener("click", event => { event.stopPropagation(); action(); }); return b;
   };
   modes.append(...modeButtons.map(key)); extras.append(...extraButtons.map(key));
   overlay.append(lcd,modes,extras); stage.append(overlay);

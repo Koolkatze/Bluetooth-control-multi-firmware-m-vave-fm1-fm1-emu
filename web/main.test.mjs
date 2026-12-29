@@ -384,7 +384,8 @@ test("tap on a playing Android LCD hides/restores floating shortcuts, not start 
   assert.equal(p.lcdControlToggles.length, 0);
   p.native.fm1SetDisplayMode(true);
   stage.listeners.click({ target: start });
-  assert.equal(p.lcdControlToggles.length, 0);
+  stage.listeners.click({ target: { className: "wb-key" } });
+  assert.equal(p.lcdControlToggles.length, 0, "Entering LCD via a panel button must not hide shortcuts");
   stage.listeners.click({ target: stage });
   stage.listeners.click({ target: stage });
   assert.equal(p.lcdControlToggles.length, 2);

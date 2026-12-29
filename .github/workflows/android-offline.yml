@@ -221,6 +221,10 @@ jobs:
           This Android APK includes offline FM-1 firmware emulation, native
           Rust/AAudio synthesis and MIDI USB/BLE support.
 
+          In v0.2.22, the launcher uses a new adaptive orange synth icon.
+          Switching from the instrument panel to the LCD-only view no longer
+          immediately hides its floating navigation shortcuts.
+
           In v0.2.21, the Android app is a full-screen orange FM-1 with a
           built-in LCD firmware launcher. SELECT navigates, KNOB 1 changes
           values, SEL/SCL confirms, and PLAY/STOP launches the selected

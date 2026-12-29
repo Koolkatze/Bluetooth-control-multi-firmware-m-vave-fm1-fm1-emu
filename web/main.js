@@ -256,7 +256,7 @@ else
 resizeAndroidLCD();
 syncNativeDisplay();
 lcdStage.addEventListener("click", event => {
-  if (event.target !== startBtn && SCREEN_ONLY && startBtn.hidden) nativeWindow.FM1Android?.toggleLcdControls?.();
+  if (SCREEN_ONLY && startBtn.hidden && (event.target === lcdStage || event.target === canvas)) nativeWindow.FM1Android?.toggleLcdControls?.();
 });
 fitToggle.addEventListener("click", () => {
   setDisplayMode(SCREEN_ONLY, !ADAPTIVE_FIT);
