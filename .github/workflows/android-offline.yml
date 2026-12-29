@@ -221,6 +221,14 @@ jobs:
           This Android APK includes offline FM-1 firmware emulation, native
           Rust/AAudio synthesis and MIDI USB/BLE support.
 
+          In v0.2.21, the Android app is a full-screen orange FM-1 with a
+          built-in LCD firmware launcher. SELECT navigates, KNOB 1 changes
+          values, SEL/SCL confirms, and PLAY/STOP launches the selected
+          firmware. The panel retains the correct touch/MIDI mapping at
+          ultrawide aspect ratios. Dedicated LCD and MENU keys switch views
+          or save and close a firmware. SMK-37 and the website navigation,
+          guides and catalog pages are no longer packaged in the Android app.
+
           In v0.2.20, Workbench has an orange instrument-inspired FM-1
           panel, contrasting keys, a compact landscape layout with a separate
           scrollable settings rack, and matching native keycaps and dialogs.
@@ -444,6 +452,9 @@ jobs:
           name: FM1-Android-UI-Test
           path: |
             android-before-start.png
+            android-panel-ready.png
+            android-running-panel.png
+            android-menu-return.png
             android-ui.xml
             android-info-ui.xml
             android-expanded-ui.xml

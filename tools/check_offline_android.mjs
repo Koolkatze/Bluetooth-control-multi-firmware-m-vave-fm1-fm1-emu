@@ -6,12 +6,12 @@ import { resolve, join, dirname } from "node:path";
 
 const root = resolve(process.argv[2] || "android/app/src/main/assets/site");
 for (const name of ["index.html", "style.css", "main.js", "worklet.js",
-  "jit.js", "fwsc.js", "screen-adapter.js", "mobile-lcd.js", "lcd-fit.js", "fm1_web.wasm"]) {
+  "jit.js", "fwsc.js", "screen-adapter.js", "mobile-lcd.js", "lcd-fit.js", "workbench-panel.js", "fm1_web.wasm"]) {
   const file = await stat(join(root, name));
   assert(file.size > 0, name + " is empty");
 }
 let total = 0, fm1Count = 0;
-for (const rel of ["firmwares.json", "smk37/firmwares.json"]) {
+for (const rel of ["firmwares.json"]) {
   const cat = JSON.parse(await readFile(join(root, rel), "utf8"));
   assert(cat.firmwares.some(f => f.id === cat.default), rel + ": no default");
   for (const f of cat.firmwares) {
@@ -38,14 +38,14 @@ assert(manifest.includes('android.permission.INTERNET'),
 const main = await readFile(join(root, "main.js"), "utf8");
 assert(main.includes("nativeWindow.fm1NativeMidi") || main.includes("window.fm1NativeMidi"),
   "Native MIDI integration missing");
-const smk = await readFile(join(root, "smk37/mobile-lcd.js"), "utf8");
-assert(smk.includes("drawMobileLCD"), "SMK-37 offline imports incomplete");
-const page = await readFile(join(root, "index.html"), "utf8");
-const smkPage = await readFile(join(root, "smk37/index.html"), "utf8");
-for (const html of [page, smkPage]) {
-  assert(html.includes('id="update-selected-firmware"'), "Selected firmware update button missing");
-  assert(html.includes('id="update-all-firmwares"'), "Bulk firmware update button missing");
-}
+const page = await readFile(join(root,"index.html"),"utf8");
+assert(page.includes("data-workbench"), "Instrument launcher missing");
+assert(!page.includes('class="site"') && !page.includes('id="guide"') &&
+  !page.includes('id="firmwares"') && !page.includes('href="smk37/"'),
+  "Website navigation must not be packaged in Workbench");
+await assert.rejects(stat(join(root,"smk37")), {code:"ENOENT"});
+for (const id of ["update-selected-firmware","update-all-firmwares"])
+  assert(page.includes('id="'+id+'"'), "Firmware updater adapter missing: "+id);
 assert(main.includes("installedFirmwareUpdates"), "Persistent native firmware update loading missing");
 assert(main.includes("updateFirmwares"), "Native updater action missing");
 console.log(`Offline verification passed: ${fm1Count} FM-1 firmware(s), ${total} total, user-initiated HTTPS firmware updates only`);

@@ -253,16 +253,13 @@ public final class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         safeAreaRoot = root;
         root.setBackgroundColor(0xff08090b);
-        // A single safe-area inset on the outermost Android view protects
-        // *every* embedded page (FM-1, SMK-37, firmware browser, settings,
-        // panel and LCD-only) and the permanent native control bar.
-        // The upper band is intentionally empty and matches the background.
-        root.setPadding(0, dp(36), 0, 0); // safe fallback until insets arrive
+        // The whole instrument and LCD are immersive. Reserve only the
+        // actual cutout and IME, not an empty status/navigation bar strip.
+        root.setPadding(0, 0, 0, 0);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int left, top, right, bottom;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Insets safe = insets.getInsets(WindowInsets.Type.displayCutout()
-                        | (lcdFullscreen ? 0 : WindowInsets.Type.systemBars()));
+                Insets safe = insets.getInsets(WindowInsets.Type.displayCutout());
                 left = safe.left;
                 top = safe.top;
                 right = safe.right;
@@ -271,10 +268,7 @@ public final class MainActivity extends Activity {
                 bottom = Math.max(safe.bottom,
                         insets.getInsets(WindowInsets.Type.ime()).bottom);
             } else {
-                left = lcdFullscreen ? 0 : insets.getSystemWindowInsetLeft();
-                top = lcdFullscreen ? 0 : insets.getSystemWindowInsetTop();
-                right = lcdFullscreen ? 0 : insets.getSystemWindowInsetRight();
-                bottom = lcdFullscreen ? 0 : insets.getSystemWindowInsetBottom();
+                left = top = right = bottom = 0;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                         insets.getDisplayCutout() != null) {
                     android.view.DisplayCutout cutout = insets.getDisplayCutout();
@@ -284,9 +278,7 @@ public final class MainActivity extends Activity {
                     bottom = Math.max(bottom, cutout.getSafeInsetBottom());
                 }
             }
-            // A little more breathing space below the status bar; on devices
-            // that report zero insets, reserve at least 24dp for the clock.
-            view.setPadding(left, lcdFullscreen ? top : Math.max(top, dp(24)) + dp(10), right, bottom);
+            view.setPadding(left, top, right, bottom);
             // We've applied these insets to the parent: don't apply them
             // again inside WebView via CSS env(safe-area-inset-top).
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
@@ -437,11 +429,13 @@ public final class MainActivity extends Activity {
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
-        startButton = toolbarButton("▶ Iniciar firmware", 13);
+        startButton = toolbarButton("Menú firmware", 13);
+        startButton.setContentDescription("Salir al menú de firmware");
         startButton.setBackground(instrumentKey(true, false));
         startButton.setTextColor(0xff291509);
         panelButton = toolbarButton("Panel", 12);
         lcdButton = toolbarButton("Pantalla", 12);
+        lcdButton.setVisibility(View.GONE);
         fitButton = toolbarButton("Original", 12);
         fitButton.setContentDescription("Cambiar formato de LCD");
         fitButton.setVisibility(View.GONE);
@@ -497,14 +491,15 @@ public final class MainActivity extends Activity {
         quickParams.bottomMargin = dp(4);
         displayQuickParams = quickParams;
         root.addView(quickActions, quickParams);
+        quickActions.setVisibility(View.GONE); // panel has its own integrated keys
 
         toggleControlsButton.setOnClickListener(v ->
                 setToolbarExpanded(controls.getVisibility() != View.VISIBLE));
         infoButton.setOnClickListener(v -> showSoundDiagnostics());
 
         startButton.setOnClickListener(v -> invokeInWeb(
-                "window.fm1StartFirmware ? (window.fm1StartFirmware(), 'ok') : 'notready'",
-                "Iniciando firmware…"));
+                "window.fm1ReturnToMenu ? (window.fm1ReturnToMenu(), 'ok') : 'notready'",
+                "Volviendo al menú de firmware…"));
         panelButton.setOnClickListener(v -> invokeInWeb(
                 "window.fm1SetDisplayMode ? (window.fm1SetDisplayMode(false), 'ok') : 'notready'",
                 "Mostrando panel…"));
@@ -527,19 +522,18 @@ public final class MainActivity extends Activity {
             }
         });
         setContentView(root);
+        applyLcdWindowMode();
         root.requestApplyInsets();
 
         // Browser location is local HTTPS backed by packaged assets; no network is used.
         web.loadUrl(HOME);
     }
 
-    /** System bars are hidden only in LCD mode; swiping an edge reveals them. */
+    /** The panel and LCD both use the whole safe phone display. */
     private void applyLcdWindowMode() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams attrs = getWindow().getAttributes();
-            int cutoutMode = lcdFullscreen
-                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            int cutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             if (attrs.layoutInDisplayCutoutMode != cutoutMode) {
                 attrs.layoutInDisplayCutoutMode = cutoutMode;
                 getWindow().setAttributes(attrs);
@@ -550,13 +544,12 @@ public final class MainActivity extends Activity {
             if (controller != null) {
                 controller.setSystemBarsBehavior(
                         WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                if (lcdFullscreen) controller.hide(WindowInsets.Type.systemBars());
-                else controller.show(WindowInsets.Type.systemBars());
+                controller.hide(WindowInsets.Type.systemBars());
             }
         } else {
             int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
                     View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-            if (lcdFullscreen) flags |= View.SYSTEM_UI_FLAG_FULLSCREEN |
+            flags |= View.SYSTEM_UI_FLAG_FULLSCREEN |
                     View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
             getWindow().getDecorView().setSystemUiVisibility(flags);
         }
@@ -595,17 +588,18 @@ public final class MainActivity extends Activity {
         }
         if (changed) {
             // Enter with the toolbar closed; the waveform/LCD stays live.
-            if (displayQuickActions != null) displayQuickActions.setVisibility(View.VISIBLE);
+            if (displayQuickActions != null) displayQuickActions.setVisibility(enabled ? View.VISIBLE : View.GONE);
             if (displayToolbar != null) setToolbarExpanded(false);
             applyLcdWindowMode();
         }
+        if (!enabled && displayQuickActions != null) displayQuickActions.setVisibility(View.GONE);
         refreshDisplayLayout();
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && lcdFullscreen) applyLcdWindowMode();
+        if (hasFocus) applyLcdWindowMode();
     }
 
     @Override
@@ -727,8 +721,8 @@ public final class MainActivity extends Activity {
             if ("true".equals(answer)) {
                 webReady = true;
                 updateStatus(NativeSynth.AVAILABLE
-                        ? "Preparado. Motor Rust + AAudio nativo. Pulsa Iniciar firmware."
-                        : "Preparado. Motor WebAssembly de reserva. Pulsa Iniciar firmware.");
+                        ? "Preparado. Motor Rust + AAudio nativo. Pulsa PLAY/STOP en el menú."
+                        : "Preparado. Motor WebAssembly de reserva. Pulsa PLAY/STOP en el menú.");
             } else if (++readyChecks < 35) {
                 ui.postDelayed(this::checkWebReady, 500);
             } else {
@@ -931,7 +925,15 @@ public final class MainActivity extends Activity {
     public final class NativeBridge {
         @JavascriptInterface
         public void setLcdMode(boolean enabled, boolean adaptive) {
+            Log.i(TAG, "Workbench display: " + (enabled ? (adaptive ? "adaptive" : "original") : "panel"));
             runOnUiThread(() -> setLcdFullscreen(enabled, adaptive));
+        }
+
+        @JavascriptInterface
+        public void workbenchPhase(String phase) {
+            if ("menu".equals(phase) || "starting".equals(phase) ||
+                    "running".equals(phase) || "stopping".equals(phase))
+                Log.i(TAG, "Workbench phase: " + phase);
         }
 
         @JavascriptInterface
@@ -944,14 +946,26 @@ public final class MainActivity extends Activity {
             });
         }
 
+        /** Native settings are explicitly invoked by the physical-style keys
+         *  drawn on the Workbench instrument itself. */
+        @JavascriptInterface
+        public void workbenchNativeAction(String action) {
+            runOnUiThread(() -> {
+                if (shuttingDown) return;
+                if ("midi".equals(action)) showMidiPicker();
+                else if ("audio".equals(action) && audioButton != null) audioButton.performClick();
+                else if ("info".equals(action)) showSoundDiagnostics();
+            });
+        }
+
         @JavascriptInterface
         public void ready() {
             Log.i(TAG, "Local emulator UI ready");
             runOnUiThread(() -> {
                 webReady = true;
                 updateStatus(NativeSynth.AVAILABLE
-                        ? "Preparado. Motor Rust/AAudio nativo disponible. Pulsa Iniciar firmware."
-                        : "Preparado. Motor WebAssembly de reserva. Pulsa Iniciar firmware.");
+                        ? "Preparado. Motor Rust/AAudio nativo disponible. Pulsa PLAY/STOP en el menú."
+                        : "Preparado. Motor WebAssembly de reserva. Pulsa PLAY/STOP en el menú.");
             });
         }
 
@@ -1099,8 +1113,8 @@ public final class MainActivity extends Activity {
         public void stopNative() {
             mirror.clearFrame();
             ui.removeCallbacks(reopenAudioRoute);
-            if (NativeSynth.AVAILABLE) NativeSynth.stop();
             nativeActive = false;
+            if (NativeSynth.AVAILABLE) NativeSynth.stop();
             runOnUiThread(() -> {
                 if (audioButton != null) audioButton.setText("Audio");
             });

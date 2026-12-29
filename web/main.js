@@ -8,6 +8,7 @@ import { ScreenAnalyzer, renderAdaptiveLCD } from "./screen-adapter.js";
 import { drawMobileLCD } from "./mobile-lcd.js?v=lcd-live-20261031";
 import { computeLCDSize, computeLCDRaster } from "./lcd-fit.js";
 import { SaveStore, packageHash, changedSectors, packSectors, exportSave, importSave } from "./persistence.js";
+import { panelLayout, paintPanel, createWorkbenchUI } from "./workbench-panel.js";
 
 const CLOCKS = [60, 80, 100, 120, 160, 200, 240];
 // The device this page is for: the FM-1 (index.html) or the SMK-37 (smk37/index.html, <html
@@ -25,7 +26,14 @@ const nativeWindow = typeof window === "undefined" ? {} : window;
 // without the native library retain their existing AudioWorklet fallback.
 const USE_NATIVE_SYNTH = Boolean(nativeWindow.FM1Android?.nativeAvailable?.());
 const params = new URLSearchParams(location.search);
-let SCREEN_ONLY = params.get("screen") !== "0";
+const WORKBENCH = DEVICE === "fm1" && document.documentElement.hasAttribute("data-workbench");
+let launchPhase = "menu", launcherMessage = "", workbenchUI = null, panelGeometry = null;
+function reportLauncherPhase(phase) {
+  launchPhase=phase;
+  nativeWindow.FM1Android?.workbenchPhase?.(phase);
+}
+let panelSource = null, panelSourceContext = null, lastMenuRender = -Infinity;
+let SCREEN_ONLY = !WORKBENCH && params.get("screen") !== "0";
 let ADAPTIVE_FIT = params.get("fit") !== "0";
 const DEBUG_LAYOUT = params.get("layout") === "1";
 const screenAnalyzer = new ScreenAnalyzer();
@@ -142,6 +150,7 @@ if (DEBUG_LAYOUT) {
 const ctx = canvas.getContext("2d");
 const status = document.getElementById("status");
 const startBtn = document.getElementById("start");
+if (WORKBENCH) startBtn.hidden=true;
 const fwSel = document.getElementById("fw");
 const mhzSel = document.getElementById("mhz");
 const about = document.getElementById("about");
@@ -153,12 +162,30 @@ const lcdStage = document.querySelector(".stage");
 // The native root handles display cutouts and the expanded toolbar. Use the
 // actual WebView size, not a fixed 16:9 surface or a permanently reserved strip.
 let screenDirty = false;
+function layoutWorkbench() {
+  if (!WORKBENCH || SCREEN_ONLY) return;
+  const w = lcdStage.clientWidth || nativeWindow.innerWidth || 1;
+  const h = lcdStage.clientHeight || nativeWindow.innerHeight || 1;
+  panelGeometry = panelLayout(w,h);
+  const fit = Math.min(w/panelGeometry.width,h/panelGeometry.height);
+  const width = panelGeometry.width*fit, height=panelGeometry.height*fit;
+  const left=(w-width)/2, top=(h-height)/2;
+  if (canvas.width!==panelGeometry.width || canvas.height!==panelGeometry.height) {
+    canvas.width=panelGeometry.width; canvas.height=panelGeometry.height;
+  }
+  Object.assign(canvas.style,{width:width+"px",height:height+"px",left:left+"px",top:top+"px"});
+  workbenchUI?.resize(panelGeometry,width,height,left,top);
+}
 function resizeAndroidLCD() {
   if (!nativeWindow.FM1Android) return;
   if (!SCREEN_ONLY) {
     lcdStage.style.removeProperty?.("width");
     lcdStage.style.removeProperty?.("height");
+    if (WORKBENCH) layoutWorkbench();
     return;
+  }
+  if (WORKBENCH) {
+    for (const prop of ["width","height","left","top"]) canvas.style.removeProperty?.(prop);
   }
   const vv = nativeWindow.visualViewport;
   const vw = nativeWindow.innerWidth || 1;
@@ -194,6 +221,7 @@ function showDisplayMode() {
 }
 
 function setDisplayMode(screenOnly, adaptiveFit = ADAPTIVE_FIT) {
+  if (WORKBENCH && launchPhase !== "running") screenOnly = false;
   SCREEN_ONLY = screenOnly;
   ADAPTIVE_FIT = adaptiveFit;
   if (SCREEN_ONLY) document.documentElement.setAttribute("data-screen-only", "");
@@ -212,6 +240,7 @@ function setDisplayMode(screenOnly, adaptiveFit = ADAPTIVE_FIT) {
   syncNativeDisplay();
   screenDirty = true;
   showDisplayMode();
+  workbenchUI?.render(true);
 
   const next = new URLSearchParams(location.search);
   next.set("screen", SCREEN_ONLY ? "1" : "0");
@@ -267,8 +296,14 @@ const fitPanel = () => document.documentElement.style.setProperty("--above",
   `${Math.round(canvas.parentElement.getBoundingClientRect().top + scrollY)}px`);
 {
   const ro = new ResizeObserver(fitPanel);
-  ro.observe(document.querySelector("header"));
-  ro.observe(document.querySelector(".bar"));
+  const header = document.querySelector("header");
+  const bar = document.querySelector(".bar");
+  if (header) ro.observe(header);
+  if (bar) ro.observe(bar);
+  if (WORKBENCH) {
+    const panelRO = new ResizeObserver(layoutWorkbench);
+    panelRO.observe(lcdStage);
+  }
 }
 fitPanel();
 
@@ -320,7 +355,7 @@ let addFirmwareCard = null; // reused when native update discovers new Hub recor
 const hubCard = (f) => `https://thefirmwarehub.com/#fw-${f.hub}`;
 // the FM-1 page: which entries have an SMK-37 build (that catalog names them)
 const twins = new Map();
-if (DEVICE === "fm1") {
+if (DEVICE === "fm1" && !WORKBENCH) {
   try {
     for (const s of (await (await fetch("smk37/firmwares.json")).json()).firmwares) if (s.fm1) twins.set(s.fm1, s.id);
   } catch { /* (no SMK-37 catalog next to this page: no links) */ }
@@ -380,7 +415,8 @@ if (DEVICE === "fm1") {
     list.append(card);
     cards.set(f.id, card);
   };
-  for (const f of catalog.firmwares) addFirmwareCard(f);
+  if (WORKBENCH) addFirmwareCard = () => {};
+  else for (const f of catalog.firmwares) addFirmwareCard(f);
 }
 
 // Cached packages are pinned to their exact bytes. Checking for updates is explicit.
@@ -574,7 +610,8 @@ function showFirmware() {
   q.set("fw", fw.id);
   q.set("mhz", mhz);
   history.replaceState(null, "", `?${q}`);
-  document.getElementById("fullpage").href = fw.id === "local" ? "./" : `./?fw=${fw.id}`;
+  const fullpage = document.getElementById("fullpage");
+  if (fullpage) fullpage.href = fw.id === "local" ? "./" : `./?fw=${fw.id}`;
   updateButtonsState();
 }
 showFirmware();
@@ -770,29 +807,35 @@ async function installSelectedPhysicalFirmware() {
 }
 installSelectedPhysicalBtn?.addEventListener("click", installSelectedPhysicalFirmware);
 
-fwSel.addEventListener("change", () => {
-  fw = byId.get(fwSel.value) || localFw;
+function selectFirmwareFromPicker() {
+  const selected = byId.get(fwSel.value) || (fwSel.value === "local" ? localFw : null);
+  if (!selected) return;
+  fw = selected;
   loadedUrl = null;
   if (!EMBED) store(DEV.key + "fw", fw.id);
   showFirmware();
   fwSel.blur();                 // back to playing from the keyboard
+  if (WORKBENCH) { launcherMessage = ""; return; }
   if (node || nativeRunning) boot();
   else if (USE_NATIVE_SYNTH && nativeWindow.FM1Android?.mirrorAvailable?.() && !startBtn.disabled) startBtn.click();
-});
-mhzSel.addEventListener("change", () => {
+}
+fwSel.addEventListener("change", selectFirmwareFromPicker);
+function selectClockFromPicker() {
   mhz = Number(mhzSel.value);
   store("fm1.mhz", mhz);
   showFirmware();
   mhzSel.blur();
+  if (WORKBENCH) { launcherMessage = ""; return; }
   if (node) boot();
-});
+}
+mhzSel.addEventListener("change", selectClockFromPicker);
 
 // a package from this computer: the file picker or a drop on the panel. With M-VAVE's entry
 // chosen, or a file named like theirs, it is that entry's copy and is kept for next time.
 async function openLocal(file) {
   if (!file) return;
-  const mv = catalog.firmwares.find((f) => f.byo);
-  if (mv && (fw.byo || DEV.stockFile.test(file.name))) {
+  const mv = catalog.firmwares.find((f) => f.id === (DEVICE === "fm1" ? "mvave" : "stock"));
+  if (mv && (fw.id === mv.id || DEV.stockFile.test(file.name))) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     packages.set(mv.id, { bytes, url: null });
     fw = mv;
@@ -800,7 +843,7 @@ async function openLocal(file) {
     if (!EMBED) store(DEV.key + "fw", mv.id);
     loadedUrl = null;
     showFirmware();
-    if (node) boot();
+    if (node && (!WORKBENCH || launchPhase === "running")) boot();
     else status.textContent = `${file.name} ready: click Start`;
     return;
   }
@@ -813,7 +856,7 @@ async function openLocal(file) {
   if (!EMBED) store(DEV.key + "fw", "local");
   loadedUrl = null;
   showFirmware();
-  if (node) boot();
+  if (node && (!WORKBENCH || launchPhase === "running")) boot();
   else status.textContent = `${file.name} ready: click Start`;
 }
 openInput.addEventListener("change", () => { openLocal(openInput.files[0]); openInput.value = ""; });
@@ -917,7 +960,16 @@ function draw(timestamp) {
     panelPointer = p;
   }
   panelCache.data.set(panelBytes); // stable backing store; avoid huge GC per frame
-  ctx.putImageData(panelCache, 0, 0);
+  if (WORKBENCH && board === 0 && panelGeometry) {
+    if (!panelSource) {
+      panelSource = document.createElement("canvas");
+      panelSource.width=W; panelSource.height=H;
+      panelSourceContext=panelSource.getContext("2d");
+    }
+    panelSourceContext.putImageData(panelCache,0,0);
+    paintPanel(ctx,panelSource,panelGeometry);
+    if (timestamp-lastMenuRender>180) { lastMenuRender=timestamp; workbenchUI?.render(); }
+  } else ctx.putImageData(panelCache, 0, 0);
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
@@ -939,17 +991,29 @@ const send = (m) => {
 function setKey(id, on) {
   if (down[id] === (on ? 1 : 0)) return;
   down[id] = on ? 1 : 0;
+  if (WORKBENCH && launchPhase !== "running") {
+    if (on && launchPhase === "menu") {
+      if (id === 12) void startSelectedFirmware(); // PLAY/STOP at the launcher
+      else if (id === 3) workbenchUI?.activate(); // physical SEL/SCL confirmation
+    }
+    return;
+  }
   send({ type: "key", id, down: on });
 }
 function turn(i, clicks) {
   encClicks[i] += clicks;
   turning[i] = 10;
-  send({ type: "enc", enc: ui.panel_enc_id(i), clicks });
+  const enc = ui.panel_enc_id(i);
+  if (WORKBENCH && launchPhase !== "running") {
+    workbenchUI?.turn(enc,clicks);
+    return;
+  }
+  send({ type: "enc", enc, clicks });
 }
 function setPot(v) {
   pot = Math.max(0, Math.min(1023, Math.round(v)));
   turning[7] = 10;                           // (the FM-1's knob 7: its pot; the SMK-37's K8)
-  send({ type: "pot", value: pot });
+  if (!WORKBENCH || launchPhase === "running") send({ type: "pot", value: pot });
 }
 
 // Android's MIDI-panel mapper sends the same hardware IDs as the touch panel.
@@ -996,7 +1060,9 @@ const NKEY = 37, BTN0 = 37;
 // several fingers play a chord, or hold a key while one turns a knob.
 const at = (e) => {
   const r = canvas.getBoundingClientRect();
-  return [(e.clientX - r.left) * (W / r.width), (e.clientY - r.top) * (H / r.height)];
+  const y=(e.clientY-r.top)*(H/r.height);
+  const x=(e.clientX-r.left)*((WORKBENCH && panelGeometry ? panelGeometry.width : W)/r.width);
+  return [WORKBENCH && panelGeometry ? panelGeometry.sourceX(x,y) : x,y];
 };
 const holds = new Uint8Array(64);          // pointers holding each key / button
 function press(id) { if (holds[id]++ === 0) setKey(id, true); }
@@ -1004,7 +1070,7 @@ function unpress(id) { if (holds[id] && --holds[id] === 0) setKey(id, false); }
 const pointers = new Map();                // pointerId -> { grab, lastY, acc, held }
 canvas.addEventListener("pointerdown", (e) => {
   const [x, y] = at(e);
-  const p = { grab: ui.panel_hit(x, y), lastY: y, acc: 0, held: -1 };
+  const p = { grab: ui.panel_hit(x, y), lastY: y, startY:y, moved:false, acc: 0, held: -1 };
   pointers.set(e.pointerId, p);
   canvas.setPointerCapture(e.pointerId);
   if (p.grab >= 100 && p.grab < 200) {
@@ -1024,6 +1090,7 @@ canvas.addEventListener("pointermove", (e) => {
   const p = pointers.get(e.pointerId);
   if (!p || p.grab < 0) return;
   const [x, y] = at(e);
+  if (Math.abs(y-p.startY)>5) p.moved=true;
   const keys = board === 1 ? [0, NKEY] : [14, 41];
   if (p.grab >= 100 && p.grab < 200 && p.held >= keys[0] && p.held < keys[1]) {
     const h = ui.panel_hit(x, y);              // glissando over the note keys
@@ -1048,6 +1115,8 @@ const release = (e) => {
   const p = pointers.get(e.pointerId);
   if (!p) return;
   if (p.held >= 0) unpress(p.held);
+  if (WORKBENCH && launchPhase === "menu" && e.type === "pointerup" && p.grab === 0 && !p.moved)
+    workbenchUI?.activate(); // tap the virtual SELECT knob to confirm
   if (board === 1 && p.grab >= 200 && p.grab < 216) setAnalog(p.grab - 200, 0);   // a pad let go
   if (board === 1 && p.grab === 400) setAnalog(20, PITCH_REST);                   // the pitch wheel springs back
   pointers.delete(e.pointerId);
@@ -1524,6 +1593,7 @@ function boot(options = {}) {
           encodeNativeFirmware(got.bytes), clock, hash);
         if (!result?.startsWith("OK:")) throw new Error(result || "Error del motor nativo");
         nativeRunning = true;
+        down.fill(0); holds.fill(0); pointers.clear(); encClicks.fill(0);
         running = { native: true, seq, entry: DEV.key + f.id };
         screenFrame = frame = null; screenDirty = true;
         setBoard(DEV.board);
@@ -1682,29 +1752,89 @@ function onWorklet(e) {
   }
 }
 
-startBtn.addEventListener("click", async () => {
+async function startSelectedFirmware() {
+  if (WORKBENCH && (launchPhase !== "menu" || physicalFirmwareBusy || preparingPhysicalFirmware)) return false;
+  if (startBtn.disabled) return false;
+  if (WORKBENCH) {
+    reportLauncherPhase("starting"); launcherMessage="Iniciando " + fw.name + "…";
+    workbenchUI?.render(true);
+  }
   startBtn.disabled = true;
   status.textContent = USE_NATIVE_SYNTH ? "Iniciando motor Rust/AAudio…" : "starting audio…";
-  if (!USE_NATIVE_SYNTH && !node) await startAudio();
-  const started = await boot();
-  if (!started) { startBtn.disabled = false; return; }
-  if (midiSel.value && !USE_NATIVE_SYNTH) midiOpen();
-  if (!USE_NATIVE_SYNTH) await ac.resume();
-  startBtn.hidden = true;
-  // a phone on its side: the synth fills the screen, so bring all of it into view
-  if (matchMedia("(orientation: landscape) and (max-height: 560px)").matches) canvas.scrollIntoView({ block: "center" });
-});
+  try {
+    if (!USE_NATIVE_SYNTH && !node) await startAudio();
+    const started = await boot();
+    if (!started) throw new Error(status.textContent || "No se pudo iniciar");
+    if (midiSel.value && !USE_NATIVE_SYNTH) midiOpen();
+    if (!USE_NATIVE_SYNTH) await ac.resume();
+    startBtn.hidden = true;
+    if (WORKBENCH) {
+      reportLauncherPhase("running"); launcherMessage="";
+      workbenchUI?.render(true);
+    } else if (matchMedia("(orientation: landscape) and (max-height: 560px)").matches)
+      canvas.scrollIntoView({ block: "center" });
+    return true;
+  } catch (error) {
+    startBtn.disabled = false;
+    if (WORKBENCH) {
+      // A failure leaves the user in the menu without an orphan audio graph.
+      if (node && !running) { node.port.onmessage=null; node.disconnect(); await ac?.close().catch(()=>{}); node=ac=null; }
+      reportLauncherPhase("menu"); launcherMessage=String(error?.message || error);
+      workbenchUI?.render(true);
+    } else status.textContent=String(error?.message || error);
+    return false;
+  }
+}
+startBtn.addEventListener("click", startSelectedFirmware);
 
-// Native offline Android controls live outside WebView: they remain usable even
-// when the page is in fullscreen LCD-only mode.
+async function returnToWorkbenchMenu() {
+  if (!WORKBENCH || launchPhase !== "running") return false;
+  reportLauncherPhase("stopping");
+  launcherMessage="Guardando ajustes y cerrando firmware…";
+  setDisplayMode(false);
+  workbenchUI?.render(true);
+  try {
+    await bootQueue;
+    if (nativeRunning) {
+      nativeWindow.FM1Android.stopNative();
+      nativeRunning=false;
+    } else if (node) {
+      await flushRunning(true);
+      node.port.onmessage=null; node.disconnect();
+      await ac.close(); node=ac=null;
+    }
+    if (nativePoll!==null) { clearInterval(nativePoll); nativePoll=null; }
+    running=null; frame=screenFrame=null; booting=0; loadedUrl=null;
+    down.fill(0); holds.fill(0); pointers.clear(); encClicks.fill(0); turning.fill(0);
+    startBtn.disabled=false; startBtn.hidden=true;
+    // No firmware frame or held key is allowed to survive returning to the launcher.
+    if (ui.memory) {
+      new Uint16Array(ui.memory.buffer,ui.panel_lcd(),240*240).fill(0);
+      new Float32Array(ui.memory.buffer,ui.panel_leds(),41).fill(0);
+    }
+    reportLauncherPhase("menu"); launcherMessage="Firmware cerrado";
+    showFirmware(); workbenchUI?.reset();
+    return true;
+  } catch (error) {
+    reportLauncherPhase("running");
+    status.textContent="No se pudo guardar/salir: "+String(error?.message || error);
+    nativeWindow.FM1Android?.workbenchNativeAction?.("info");
+    workbenchUI?.render(true);
+    return false;
+  }
+}
+
+// Native controls in LCD-only mode use the same lifecycle as the panel keys.
 nativeWindow.fm1StartFirmware = () => {
+  if (WORKBENCH) return startSelectedFirmware();
   if ((!node && !nativeRunning) || !startBtn.hidden) startBtn.click();
   else boot();
 };
-// Hardware capability, not a picker or a timer, authorizes automatic LCD start.
-// A running firmware is never restarted just because USB reconnects.
+nativeWindow.fm1ReturnToMenu = returnToWorkbenchMenu;
+// A connected Blackhole remote can mirror the running firmware, but the
+// launcher now requires an explicit PLAY/STOP and never auto-starts on USB.
 nativeWindow.fm1AutoMirrorStart = () => {
-  if (DEVICE !== "fm1") return;
+  if (WORKBENCH || DEVICE !== "fm1") return;
   if (USE_NATIVE_SYNTH && !nativeRunning && !node && !startBtn.disabled) startBtn.click();
 };
 nativeWindow.fm1SetDisplayMode = (lcd) => setDisplayMode(Boolean(lcd));
@@ -1728,13 +1858,14 @@ nativeWindow.fm1SetAudioProfile = (profile) => {
 nativeWindow.fm1NativeStatus = () => ({
   ready: true, playing: Boolean(running), lcd: Boolean(screenFrame),
   engine: USE_NATIVE_SYNTH ? "Rust + AAudio" : "WebAssembly + AudioWorklet",
-  firmware: fw?.name || "", mode: SCREEN_ONLY ? "lcd" : "panel",
+  firmware: fw?.name || "", mode: WORKBENCH && launchPhase !== "running" ? "menu" : SCREEN_ONLY ? "lcd" : "panel",
+  phase: WORKBENCH ? launchPhase : null,
   booting: Boolean(booting), startVisible: !startBtn.hidden,
   sampleRate: ac?.sampleRate || null,
   audioProfile: USE_NATIVE_SYNTH ? "native-low-latency" : latency,
   status: status.textContent || ""
 });
-if (nativeWindow.FM1Android?.ready) nativeWindow.FM1Android.ready();
+
 
 // Persistence controls use the running machine's identity, even while another firmware is selected.
 const action = fn => async () => { try { await fn(); } catch (error) { saveFailure(error); } };
@@ -1845,3 +1976,57 @@ document.getElementById("open-saved-version").addEventListener("click", action(a
   if (node) await boot();
   else status.textContent = `${record.name} saved version ready: click Start`;
 }));
+
+// The APK's only visible settings surface is the FM-1 LCD. Existing hidden
+// controls are retained solely as adapters to the proven file/update logic.
+if (WORKBENCH) {
+  const rows = page => {
+    if (page === "files") return [
+      {id:"open",label:"Importar .fwsc"},
+      {id:"bank",label:"Importar DX7 .syx"},
+      {id:"physical",label:"Instalar en FM-1 físico",disabled:!physicalInstallSupported || physicalFirmwareBusy || updatingFirmwares},
+      ...(!USE_NATIVE_SYNTH ? [{id:"import-save",label:"Importar copia .fm1save"},{id:"browse-saves",label:"Buscar firmwares guardados"},{id:"saved-versions",label:"Versiones guardadas",options:true,value:savedVersions.options.length?String(savedVersions.options.length):"—"},{id:"open-saved-version",label:"Abrir versión"}] : []),
+      {id:"back",label:"Volver",page:"main"},
+    ];
+    return [
+      {id:"fw",label:"Firmware",options:true,value:fw.name,disabled:physicalFirmwareBusy},
+      {id:"update-selected-firmware",label:"Actualizar seleccionado",disabled:updateSelectedBtn.disabled},
+      {id:"update-all-firmwares",label:"Actualizar todos",disabled:updateAllBtn.disabled},
+      {id:"mhz",label:"Clock",options:true,value:mhz+" MHz"},
+      {id:"files",label:"Archivos / más",page:"files"},
+    ];
+  };
+  const selects={"fw":fwSel,"mhz":mhzSel,"saved-versions":savedVersions};
+  workbenchUI=createWorkbenchUI(document,lcdStage,{
+    state:()=>({
+      phase:launchPhase,screenOnly:SCREEN_ONLY,name:(fw.name+" "+(fw.version||"")).trim(),
+      message:launchPhase==="menu" ? (physicalFirmwareBusy ? physicalInstallStatus?.textContent :
+        updatingFirmwares ? updateLine?.textContent : launcherMessage || updateLine?.textContent || "Listo · PLAY para iniciar") :
+        launcherMessage,
+    }),
+    rows,
+    options:id=>Array.from(selects[id]?.options||[]).map(o=>({value:String(o.value),label:o.text||o.textContent||String(o.value)})),
+    value:id=>String(selects[id]?.value||""),
+    change(id,value) {
+      if (!selects[id] || launchPhase!=="menu") return;
+      selects[id].value=value;
+      if (id==="fw") selectFirmwareFromPicker();
+      if (id==="mhz") selectClockFromPicker();
+    },
+    action(id) {
+      launcherMessage="";
+      if (id==="update-selected-firmware") void updateCatalogFirmwares(fw.id);
+      else if (id==="update-all-firmwares") void updateCatalogFirmwares("");
+      else if (id==="physical") void installSelectedPhysicalFirmware();
+      else document.getElementById(id)?.click();
+    },
+    native:id=>nativeWindow.FM1Android?.workbenchNativeAction?.(id),
+    display:adaptive=>setDisplayMode(true,adaptive),
+    exit:()=>void returnToWorkbenchMenu(),
+  });
+  document.getElementById("workbench-loading")?.setAttribute("hidden","");
+  layoutWorkbench();
+  workbenchUI.render(true);
+  reportLauncherPhase("menu");
+}
+nativeWindow.FM1Android?.ready?.();

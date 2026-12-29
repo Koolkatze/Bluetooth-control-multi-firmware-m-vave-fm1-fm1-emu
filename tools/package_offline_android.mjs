@@ -31,6 +31,10 @@ if (built === out || out.startsWith(built + "/")) {
 await rm(out, { recursive: true, force: true });
 await mkdir(dirname(out), { recursive: true });
 await cp(built, out, { recursive: true });
+/* The public website still supports SMK-37. Workbench is FM-1 only. */
+await rm(join(out, "smk37"), { recursive: true, force: true });
+await rm(join(out, "fm1-emu-report.pdf"), { force: true });
+await rm(join(out, "og.png"), { force: true });
 
 const permitted = (f) =>
   !f.byo && Boolean(f.repo) &&
@@ -49,10 +53,7 @@ const download = (uri) => fetch(uri, {
   headers: { "User-Agent": "FM1-Mobile-Offline-Build/0.1 (GitHub Actions)" }
 });
 const logs = [];
-const catalogs = [
-  { path: "firmwares.json", namespace: "FM-1" },
-  { path: "smk37/firmwares.json", namespace: "SMK-37" }
-];
+const catalogs = [{ path: "firmwares.json", namespace: "FM-1" }];
 
 async function prepareCatalog(spec) {
   const target = join(out, spec.path);
@@ -182,12 +183,13 @@ await writeFile(join(out, "offline-bundle-report.json"),
 
 // Mark the application as fully local. External page links are non-functional
 // in the APK by design, but all of its own imported modules and wasm resolve.
-for (const htmlFile of ["index.html", "smk37/index.html"]) {
+for (const htmlFile of ["index.html"]) {
   const page = join(out, htmlFile);
   let html = await readFile(page, "utf8");
   html = html.replace("<head>", `<head>
 <script>
   document.documentElement.setAttribute('data-offline-app','');
+  document.documentElement.setAttribute('data-workbench','');
   window.addEventListener('error', function (event) {
     try { window.FM1Android?.error?.('JS ' + (event.message || event.target?.src || 'resource error')); } catch {}
   }, true);
@@ -195,7 +197,14 @@ for (const htmlFile of ["index.html", "smk37/index.html"]) {
     try { window.FM1Android?.error?.('Promise ' + String(event.reason)); } catch {}
   });
 </script>`);
-  html = html.replace(/<title>[^<]+<\/title>/, "<title>FM-1 Mobile Offline</title>");
+  html = html.replace(/<title>[^<]+<\/title>/, "<title>FM-1 Workbench</title>");
+  // Strip website navigation, firmware cards, guide and footer from the APK.
+  // Hidden selects / file inputs remain as the existing updater adapters.
+  html = html.replace(/<header class="site">[\s\S]*?<\/header>/, "")
+    .replace(/<section id="firmwares" class="library"[\s\S]*?<\/main>/, "</main>")
+    .replace(/<footer class="site">[\s\S]*?<\/footer>/, "")
+    .replace('<aside class="side bar"', '<aside hidden class="side bar"')
+    .replace('<canvas id="panel"', '<span id="workbench-loading">Cargando Workbench…</span><canvas id="panel"');
   await writeFile(page, html);
 }
 const info = logs.reduce((a, x) => { a[x.bundled ? "bundled" : "excluded"]++; return a; },

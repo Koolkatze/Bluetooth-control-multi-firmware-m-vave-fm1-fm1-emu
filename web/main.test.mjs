@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as persistence from './persistence.js';
 import * as screenAdapter from './screen-adapter.js';
 import { computeLCDSize, computeLCDRaster } from './lcd-fit.js';
+import * as workbenchPanel from "./workbench-panel.js";
 const settle = () => new Promise(resolve => setImmediate(resolve));
 class Element {
   constructor(text = '', value = '') {
@@ -38,12 +39,13 @@ function storage() {
       return revision;
     } };
 }
-async function page(disk = storage(), initialSearch = '', selected = '', manualBootTimeout = false, nativeAndroid = false) {
+async function page(disk = storage(), initialSearch = '', selected = '', manualBootTimeout = false, nativeAndroid = false, workbench = false, nativeEngine = false) {
   let bootTimer;
   const elements = new Map();
   const document = { documentElement: new Element(),
     getElementById(id) { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
     createElement() { return new Element(); }, querySelector(selector) { return this.getElementById(selector); }, addEventListener() {} };
+  if (workbench) document.documentElement.setAttribute("data-workbench","");
   const cat = { default: 'a', firmwares: ['a', 'b'].map(id => ({ id, name: id, version: '1',
     package: `https://example.test/${id}.fwsc`, author: 'test', license: 'MIT', about: '' })) };
   let audio, audioContext;
@@ -76,13 +78,16 @@ async function page(disk = storage(), initialSearch = '', selected = '', manualB
   }
   const local = new Map(selected ? [['fm1.fw', selected]] : []);
   const location = { search: initialSearch, origin: 'http://localhost', pathname: '/' };
-  const firmwareUpdateCalls = [];
+  const firmwareUpdateCalls = [], nativeBoots = [], nativeStops = [];
   const displayModes = [], viewportListeners = {}, lcdControlToggles = [], panelThemes = [];
   const environment = {
     setTimeout(fn, ms) { if (manualBootTimeout && ms === 30000) { bootTimer = fn; return 'boot-timer'; } return setTimeout(fn, ms); },
     clearTimeout(id) { if (id !== 'boot-timer') clearTimeout(id); },
     document, location, window: nativeAndroid ? { FM1Android: {
-      ready() {}, installedFirmwareUpdates() { return "{}"; },
+      ready() {}, nativeAvailable:()=>nativeEngine,
+      bootNative(bytes,clock,hash) { nativeBoots.push({bytes,clock,hash}); return "OK:48000"; },
+      stopNative() { nativeStops.push(true); }, nativeLcd() {return "";}, nativeControl() {},
+      installedFirmwareUpdates() { return "{}"; },
       setLcdMode(lcd, adaptive) { displayModes.push({ lcd, adaptive }); },
       toggleLcdControls() { lcdControlToggles.push(true); },
       updateFirmwares(device, selected) { firmwareUpdateCalls.push({ device, selected }); return true; },
@@ -92,19 +97,20 @@ async function page(disk = storage(), initialSearch = '', selected = '', manualB
     ResizeObserver: class { observe() {} }, scrollY: 0, Option: Element, navigator: {},
     fetch: async url => ({ json: async () => url === 'smk37/firmwares.json' ? { firmwares: [] } : cat,
       arrayBuffer: async () => new ArrayBuffer(0) }),
-    WebAssembly: { instantiate: async () => ({ instance: { exports: { panel_board() {}, panel_theme(theme) { panelThemes.push(theme); }, panel_width: () => 100, panel_height: () => 100 } } }) },
+    WebAssembly: { instantiate: async () => ({ instance: { exports: { panel_board() {}, panel_theme(theme) { panelThemes.push(theme); }, panel_width: () => 100, panel_height: () => 100, panel_enc_id: i => [0,6,1,2,3,4,5][i] } } }) },
     requestAnimationFrame() {}, addEventListener() {}, AudioContext, AudioWorkletNode,
     matchMedia: () => ({ matches: false }), confirm: () => true,
     fetchPackage: async f => ({ bytes: new Uint8Array(960).fill(f.id === 'a' ? 1 : 2), url: f.package }),
-    ...screenAdapter, computeLCDSize, computeLCDRaster, ...persistence, SaveStore: class { constructor() { return disk; } } };
+    ...screenAdapter, computeLCDSize, computeLCDRaster, ...workbenchPanel, ...persistence, SaveStore: class { constructor() { return disk; } } };
   const source = readFileSync(new URL('./main.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '');
   const run = new Function(...Object.keys(environment), `return (async () => { ${source}\nreturn {
     startAudio, boot, flushRunning, setLatency, get running() { return running; },
     setFirmware(id) { fw = byId.get(id); fwSel.value = id; }, setBank(bytes) { bank = bytes; },
-    get fw() { return fw; }, perf, setMhz(c) { mhz = c; }, get bootSeq() { return bootSeq; }
+    get fw() { return fw; }, get mhz() {return mhz;}, get launchPhase(){return launchPhase;},
+    get menu(){return workbenchUI;}, startSelectedFirmware, returnToWorkbenchMenu, perf, setMhz(c) { mhz = c; }, get bootSeq() { return bootSeq; }
   }; })()`);
   const api = await run(...Object.values(environment));
-  return { api, disk, elements, location, native: environment.window, firmwareUpdateCalls, displayModes, viewportListeners, lcdControlToggles, panelThemes, expireBoot: () => bootTimer(), get audio() { return audio; }, get context() { return audioContext; } };
+  return { api, disk, elements, location, nativeBoots, nativeStops, native: environment.window, firmwareUpdateCalls, displayModes, viewportListeners, lcdControlToggles, panelThemes, expireBoot: () => bootTimer(), get audio() { return audio; }, get context() { return audioContext; } };
 }
 test('firmware switch, clock reboot and audio-context replacement retain the latest flash', async () => {
   const p = await page(); await p.api.startAudio(); await p.api.boot(); await settle();
@@ -392,4 +398,58 @@ test("only Android Workbench selects the orange FM-1 panel theme", async () => {
   android.native.fm1SetDisplayMode(true);
   android.native.fm1SetDisplayMode(false);
   assert.deepEqual(android.panelThemes, [1], "LCD changes do not replace the panel theme");
+});
+
+test("Workbench launcher routes SELECT, KNOB 1 and SEL before audio, PLAY boots selected firmware", async () => {
+  const p = await page(undefined,"?screen=0&fit=1","",false,true,true);
+  assert.equal(p.api.launchPhase,"menu");
+  assert.equal(p.native.fm1NativeStatus().mode,"menu");
+  p.native.fm1AutoMirrorStart();
+  assert.equal(p.audio,undefined,"USB reconnect does not auto-start from menu");
+  p.native.fm1PhysicalControl(1,2,1); // hardware KNOB 1
+  assert.equal(p.api.fw.id,"b");
+  assert.equal(p.api.menu.nav.dropdown,"fw");
+  p.native.fm1PhysicalControl(0,3,1); // SEL/SCL closes dropdown
+  p.native.fm1PhysicalControl(0,3,0);
+  assert.equal(p.api.menu.nav.dropdown,null);
+  p.native.fm1PhysicalControl(1,0,3); // SELECT -> Clock
+  p.native.fm1PhysicalControl(1,2,-1);
+  assert.equal(p.api.mhz,120);
+  p.native.fm1SetDisplayMode(true);
+  assert.equal(p.native.fm1NativeStatus().mode,"menu","no empty LCD before firmware");
+  p.native.fm1PhysicalControl(0,12,1); // PLAY starts instead of sending transport
+  for(let i=0;i<5 && p.api.launchPhase!=="running";i++) await settle();
+  assert.equal(p.api.launchPhase,"running");
+  const old = p.audio;
+  assert.equal(old.messages.find(x=>x.type==="boot").mhz,120);
+  assert.equal(p.api.running.entry,"fm1.b");
+  p.native.fm1PhysicalControl(0,12,0);
+  p.native.fm1PhysicalControl(0,12,1);
+  assert.equal(old.messages.at(-1).type,"key","PLAY remains normal firmware transport");
+  p.native.fm1SetDisplayMode(true);
+  assert.equal(p.native.fm1NativeStatus().mode,"lcd");
+  p.native.fm1ToggleLcdFit();
+  assert.equal(p.displayModes.at(-1).adaptive,false);
+  old.flash[0x74000]=65;
+  assert.equal(await p.native.fm1ReturnToMenu(),true);
+  assert.equal(p.api.launchPhase,"menu");
+  assert.equal(p.api.running,null);
+  assert.equal(p.context.state,"closed");
+  assert.equal(await p.api.startSelectedFirmware(),true);
+  assert.equal(p.audio.flash[0x74000],65,"saved flash restored after leaving menu");
+  await p.api.returnToWorkbenchMenu();
+});
+
+test("Native Workbench launcher boots and stops AAudio once, without restarting on selection", async () => {
+  const p=await page(undefined,"?screen=0","",false,true,true,true);
+  p.native.fm1PhysicalControl(1,2,1);
+  assert.equal(p.nativeBoots.length,0);
+  assert.equal(await p.api.startSelectedFirmware(),true);
+  assert.equal(p.nativeBoots.length,1);
+  assert.equal(p.nativeBoots[0].clock,160);
+  assert.equal(p.api.launchPhase,"running");
+  assert.equal(await p.native.fm1ReturnToMenu(),true);
+  assert.equal(p.nativeStops.length,1);
+  assert.equal(p.api.launchPhase,"menu");
+  assert.equal(p.api.fw.id,"b");
 });
